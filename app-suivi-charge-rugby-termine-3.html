@@ -677,6 +677,14 @@
                     </div>
                 </div>
                 <div class="card panel">
+                    <h3>RPE moyen par semaine</h3>
+                    <p class="muted mini">Charge ressentie moyenne de l'effectif filtré, semaine par semaine (mêmes filtres et mêmes noms de semaine que le graphique ci-dessus). Une tendance à la hausse à charge comparable peut signaler une fatigue qui s'accumule.</p>
+                    <div class="chart-wrap">
+                        <canvas id="weeklyRpeAvgChart">
+                        </canvas>
+                    </div>
+                </div>
+                <div class="card panel">
                     <h3>Tableau récapitulatif joueurs</h3>
                     <p class="muted mini">L'export PDF ci-dessous reprend les joueurs actuellement filtrés (équipe/groupe/poste/joueur en haut de page).</p>
                     <div class="actions" style="margin-bottom:12px;align-items:center">
@@ -1534,7 +1542,8 @@
             weeklyRpe: null,
             playerTrend: null,
             seasonLoad: null,
-            rpeTrend: null
+            rpeTrend: null,
+            weeklyRpeAvg: null
         }
     };
     let playerWeightChart = null;
@@ -2459,6 +2468,7 @@
         renderLoadChart(players);
         renderAlertsChart(players);
         renderWeeklyRpeChart(players);
+        renderWeeklyRpeAvgChart(players);
         renderPlayerTrendChart();
     }
 
@@ -4114,6 +4124,7 @@
             }
 
             renderWeeklyRpeChart(filteredPlayers());
+            renderWeeklyRpeAvgChart(filteredPlayers());
         } catch (err) {
             console.error('Erreur enregistrement nom de semaine', err);
             alert('Erreur lors de l\'enregistrement du nom de semaine.');
@@ -4255,6 +4266,74 @@
                     }
                 }
             }]
+        });
+    }
+
+    // RPE moyen par semaine pour l'effectif actuellement filtré (équipe, groupe,
+    // poste, joueur, période, statut) — vision globale de la charge ressentie,
+    // juste en dessous du graphique de charge par type de séance. Seules les
+    // séances où le joueur a réellement saisi un RPE comptent (Présent/Partiel,
+    // RPE > 0) : un repos/absence/blessure ne doit pas tirer la moyenne vers le bas.
+    function renderWeeklyRpeAvgChart(players) {
+        const ctx = qs('#weeklyRpeAvgChart');
+        if (!ctx || typeof Chart === 'undefined')
+            return;
+
+        if (state.charts.weeklyRpeAvg)
+            state.charts.weeklyRpeAvg.destroy();
+
+        const period = qs('#periodFilter')?.value || '28';
+        const status = qs('#statusFilter')?.value || 'all';
+        const visibleIds = new Set(players.map(p => p.id));
+
+        const entries = state.rpeEntries
+        .filter(e => visibleIds.has(e.playerId))
+        .filter(e => matchesPeriod(e, period))
+        .filter(e => matchesStatus(e, status))
+        .filter(e => (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0);
+
+        const byWeek = {};
+        entries.forEach(e => {
+            const week = getWeekLabel(e.date);
+            (byWeek[week] = byWeek[week] || []).push(Number(e.rpe));
+        });
+
+        const weekKeys = Object.keys(byWeek).sort((a, b) => a.localeCompare(b));
+        const displayLabels = weekKeys.map(w => state.weekLabels[w] || w);
+        const data = weekKeys.map(w => byWeek[w].reduce((s, v) => s + v, 0) / byWeek[w].length);
+
+        state.charts.weeklyRpeAvg = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: displayLabels,
+                datasets: [{
+                    label: 'RPE moyen',
+                    data,
+                    borderColor: '#0a3a86',
+                    backgroundColor: 'rgba(10,58,134,.12)',
+                    fill: true,
+                    tension: .25,
+                    pointRadius: 3,
+                    pointBackgroundColor: '#0a3a86'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    x: {
+                        title: { display: true, text: 'Semaine (lundi)' }
+                    },
+                    y: {
+                        min: 0,
+                        max: 10,
+                        title: { display: true, text: 'RPE moyen' }
+                    }
+                }
+            }
         });
     }
     function activateTab(id) {
