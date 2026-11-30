@@ -4087,6 +4087,24 @@
         monday.setDate(d.getDate() + diff);
         return monday.toISOString().slice(0, 10); // YYYY-MM-DD du lundi
     }
+
+    // Toutes les semaines calendaires (lundis) entre la première et la dernière
+    // date d'une liste d'entrées, bornes incluses — y compris les semaines qui
+    // n'ont aucune entrée (trêve, vacances...). Sans ça, ces semaines "off"
+    // disparaissent silencieusement de l'axe au lieu d'apparaître comme un creux.
+    function allWeekKeysInRange(entries) {
+        if (!entries.length)
+            return [];
+        const dates = entries.map(e => e.date).sort();
+        const keys = [];
+        const cursor = new Date(getWeekLabel(dates[0]) + 'T12:00:00');
+        const end = new Date(getWeekLabel(dates[dates.length - 1]) + 'T12:00:00');
+        while (cursor <= end) {
+            keys.push(cursor.toISOString().slice(0, 10));
+            cursor.setDate(cursor.getDate() + 7);
+        }
+        return keys;
+    }
     // Clic sur un nom de semaine en bas du graphique "Comparaison des semaines" :
     // ouvre une boîte de saisie directement, sans tableau séparé.
     async function promptWeekLabel(week) {
@@ -4286,21 +4304,27 @@
         const status = qs('#statusFilter')?.value || 'all';
         const visibleIds = new Set(players.map(p => p.id));
 
-        const entries = state.rpeEntries
+        const scopeEntries = state.rpeEntries
         .filter(e => visibleIds.has(e.playerId))
         .filter(e => matchesPeriod(e, period))
-        .filter(e => matchesStatus(e, status))
-        .filter(e => (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0);
+        .filter(e => matchesStatus(e, status));
+
+        const validEntries = scopeEntries.filter(e =>
+            (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0
+        );
 
         const byWeek = {};
-        entries.forEach(e => {
+        validEntries.forEach(e => {
             const week = getWeekLabel(e.date);
             (byWeek[week] = byWeek[week] || []).push(Number(e.rpe));
         });
 
-        const weekKeys = Object.keys(byWeek).sort((a, b) => a.localeCompare(b));
+        // Semaines calendaires complètes (y compris les semaines "off" sans RPE
+        // saisi, mises à 0 pour qu'elles apparaissent sur l'axe sans casser la
+        // continuité de la courbe).
+        const weekKeys = allWeekKeysInRange(scopeEntries);
         const displayLabels = weekKeys.map(w => state.weekLabels[w] || w);
-        const data = weekKeys.map(w => byWeek[w].reduce((s, v) => s + v, 0) / byWeek[w].length);
+        const data = weekKeys.map(w => byWeek[w] ? byWeek[w].reduce((s, v) => s + v, 0) / byWeek[w].length : 0);
 
         state.charts.weeklyRpeAvg = new Chart(ctx, {
             type: 'line',
@@ -4650,17 +4674,21 @@ th { background: #f2f2f2; }
 
     function computeWeeklyRpeSeries(players) {
         const ids = new Set(players.map(p => p.id));
-        const entries = state.rpeEntries.filter(e =>
-            ids.has(e.playerId) && (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0
+        const scopeEntries = state.rpeEntries.filter(e => ids.has(e.playerId));
+        const validEntries = scopeEntries.filter(e =>
+            (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0
         );
         const byWeek = {};
-        entries.forEach(e => {
+        validEntries.forEach(e => {
             const week = getWeekLabel(e.date);
             (byWeek[week] = byWeek[week] || []).push(Number(e.rpe));
         });
-        return Object.keys(byWeek).sort().map(w => ({
+        // Semaines calendaires complètes, y compris les semaines "off" sans RPE
+        // saisi (trêve, vacances...) : avg à 0 pour qu'elles apparaissent sur
+        // l'axe sans interrompre la courbe.
+        return allWeekKeysInRange(scopeEntries).map(w => ({
             label: state.weekLabels[w] || new Date(w + 'T12:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }),
-            avg: byWeek[w].reduce((s, v) => s + v, 0) / byWeek[w].length
+            avg: byWeek[w] ? byWeek[w].reduce((s, v) => s + v, 0) / byWeek[w].length : 0
         }));
     }
 
