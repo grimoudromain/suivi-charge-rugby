@@ -544,7 +544,11 @@
                     <h2 id="pageTitle">Dashboard</h2>
                     <p id="pageIntro">Vue centrale charge interne, disponibilité et synthèse staff.</p>
                 </div>
-                <div class="role-pill" id="rolePill">Rôle : Staff</div>
+                <div style="display:flex;align-items:center;gap:10px">
+                    <button class="btn" id="refreshDataBtn" title="Recharge les dernières saisies des joueurs (RPE, Hooper...) sans recharger la page">Actualiser les données</button>
+                    <span class="mini muted" id="refreshStatus"></span>
+                    <div class="role-pill" id="rolePill">Rôle : Staff</div>
+                </div>
             </div>
             <div class="filters" id="staffFilters">
                 <div class="field">
@@ -772,6 +776,7 @@
                                     <th>Blessé</th>
                                     <th>Partiel</th>
                                     <th>% présence</th>
+                                    <th title="Nombre de séances (entraînement + match) réellement faites par le joueur, sur le nombre total de séances de son équipe sur la période — contrairement au % de présence, une blessure ou un repos prolongé fait baisser ce ratio au lieu d'être exclu du calcul.">Séances faites / équipe</th>
                                 </tr>
                             </thead>
                             <tbody id="availabilityTable"></tbody>
@@ -2532,9 +2537,35 @@
         tbody.innerHTML = rows.join('');
     }
 
+    // Dates (une par séance réelle) où au moins un joueur de l'équipe donnée a
+    // été Présent/Partiel sur la période — sert de dénominateur "total séances
+    // de l'équipe", indépendant des absences/blessures/repos de tel ou tel joueur.
+    function computeTeamSessionDates(team, period) {
+        const teamPlayerIds = new Set(
+            state.players.filter(p => p.team === team).map(p => p.id)
+        );
+        const dates = new Set();
+        state.rpeEntries.forEach(e => {
+            if (!teamPlayerIds.has(e.playerId))
+                return;
+            if (!matchesPeriod(e, period))
+                return;
+            if (e.status !== 'Présent' && e.status !== 'Partiel')
+                return;
+            dates.add(e.date);
+        });
+        return dates;
+    }
+
     function renderAvailability() {
         const period = qs('#periodFilter')?.value || '28';
         const sortMode = qs('#availabilitySort')?.value || 'name';
+        const teamSessionCache = {};
+        const getTeamSessionCount = team => {
+            if (!(team in teamSessionCache))
+                teamSessionCache[team] = computeTeamSessionDates(team, period).size;
+            return teamSessionCache[team];
+        };
 
         const players = [...filteredPlayers()].sort((a, b) => {
             if (sortMode === 'position') {
@@ -2571,6 +2602,9 @@
             const partial = entries.filter(e => e.status === 'Partiel').length;
             const presence = total ? Math.round((present / total) * 100) : 0;
 
+            const teamSessionCount = getTeamSessionCount(p.team);
+            const sessionsPlayed = present + partial;
+
             return `
       <tr>
         <td>${
@@ -2582,6 +2616,7 @@
         <td>${bless}</td>
         <td>${partial}</td>
         <td>${presence}%</td>
+        <td>${sessionsPlayed}/${teamSessionCount}</td>
       </tr>
     `
 
@@ -4452,6 +4487,26 @@
 
     qs('#seedData').addEventListener('click', seedDemoData);
 
+    qs('#refreshDataBtn')?.addEventListener('click', async () => {
+        const btn = qs('#refreshDataBtn');
+        const status = qs('#refreshStatus');
+        btn.disabled = true;
+        btn.textContent = 'Actualisation...';
+        try {
+            await loadAllFromFirestore();
+            if (status) {
+                status.textContent = 'À jour (' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ')';
+            }
+        } catch (err) {
+            console.error('Erreur actualisation', err);
+            if (status)
+                status.textContent = 'Erreur lors de l\'actualisation.';
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Actualiser les données';
+        }
+    });
+
     function updateCustomDateFields() {
         const periodFilter = qs('#periodFilter');
         const fromField = qs('#customDateFromField');
@@ -4587,14 +4642,18 @@
     updateCustomDateFields();
 
     activateTab('dashboard');
-    loadAllFromFirestore().catch(err => console.error('Erreur chargement Firestore', err));
+    loadAllFromFirestore().then(() => {
+        const status = qs('#refreshStatus');
+        if (status)
+            status.textContent = 'À jour (' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) + ')';
+    }).catch(err => console.error('Erreur chargement Firestore', err));
 
     function exportAvailabilityPDF() {
         const rows = [...document.querySelectorAll('#availabilityTable tr')].map(tr =>
         [...tr.querySelectorAll('td')].map(td => td.innerText.trim())
         );
 
-        const headers = ['Joueur', 'Poste', 'Total séances', 'Présent', 'Absent', 'Blessé', 'Partiel', '% présence'];
+        const headers = ['Joueur', 'Poste', 'Total séances', 'Présent', 'Absent', 'Blessé', 'Partiel', '% présence', 'Séances faites / équipe'];
 
         const w = window.open('', '_blank');
         w.document.write(`
