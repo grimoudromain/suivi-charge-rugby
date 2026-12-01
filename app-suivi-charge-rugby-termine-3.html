@@ -944,8 +944,13 @@
                         <div class="stack">
                             <input type="hidden" id="rpeEditId">
                             <div class="field">
-                                <label>Joueur</label>
-                                <select id="rpePlayer"></select>
+                                <label>Joueur(s)</label>
+                                <p class="muted mini" id="rpePlayerEditNotice" style="display:none">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
+                                <div class="actions" style="margin-bottom:6px">
+                                    <button type="button" class="btn" id="rpeFormSelectAllBtn">Tout cocher</button>
+                                    <button type="button" class="btn" id="rpeFormSelectNoneBtn">Tout décocher</button>
+                                </div>
+                                <div id="rpePlayerSelectionList" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:12px;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px"></div>
                             </div>
                             <div class="field">
                                 <label>Date</label>
@@ -1131,8 +1136,13 @@
                         <div class="stack">
                             <input type="hidden" id="muscuEditId">
                             <div class="field">
-                                <label>Joueur</label>
-                                <select id="muscuPlayer"></select>
+                                <label>Joueur(s)</label>
+                                <p class="muted mini" id="muscuPlayerEditNotice" style="display:none">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
+                                <div class="actions" style="margin-bottom:6px">
+                                    <button type="button" class="btn" id="muscuFormSelectAllBtn">Tout cocher</button>
+                                    <button type="button" class="btn" id="muscuFormSelectNoneBtn">Tout décocher</button>
+                                </div>
+                                <div id="muscuPlayerSelectionList" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:12px;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px"></div>
                             </div>
                             <div class="field">
                                 <label>Date</label>
@@ -1609,6 +1619,8 @@
         rpeTargets: {},
         rpeSelection: new Set(),
         hooperSelection: new Set(),
+        rpeFormSelection: new Set(),
+        muscuFormSelection: new Set(),
         weekLabels: {},
         charts: {
             load: null,
@@ -2134,14 +2146,7 @@
         positionSel.value = positionsOrdered.includes(positionVal) ? positionVal : 'all';
         searchSel.value = playersSorted.some(p => p.id === searchVal) ? searchVal : '';
 
-        const rpePlayer = qs('#rpePlayer');
-        if (rpePlayer) {
-            rpePlayer.innerHTML =
-            playersSorted
-            .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
-            .join('') +
-            '<option value="all">Tous les joueurs</option>';
-        }
+        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
 
         const hooperPlayer = qs('#hooperPlayer');
         if (hooperPlayer) {
@@ -2149,12 +2154,7 @@
             .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
             .join('');
         }
-        const muscuPlayer = qs('#muscuPlayer');
-        if (muscuPlayer) {
-            muscuPlayer.innerHTML = playersSorted
-            .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
-            .join('');
-        }
+        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
         const injuryPlayer = qs('#injuryPlayer');
         if (injuryPlayer) {
             injuryPlayer.innerHTML = playersSorted
@@ -3235,18 +3235,11 @@
 
     async function saveRpe() {
         const id = qs('#rpeEditId').value;
-        const selectedPlayerId = qs('#rpePlayer').value;
         const date = qs('#rpeDate').value;
         const type = qs('#rpeType').value;
         const status = qs('#rpeStatus').value;
 
         const isRest = status === 'Repos';
-        const isAllPlayers = selectedPlayerId === 'all';
-
-        if (!selectedPlayerId) {
-            alert('Sélectionne un joueur ou "Tous les joueurs — Repos collectif".');
-            return;
-        }
 
         if (!date) {
             alert('Sélectionne une date.');
@@ -3258,90 +3251,80 @@
         const load = rpe * duration;
 
         try {
-            // CAS 1 : Repos appliqué à tous les joueurs
-            if (isAllPlayers) {
-                const batch = db.batch();
+            // Modification d'une entrée existante : limitée au joueur d'origine,
+            // même si d'autres joueurs sont cochés dans le sélecteur.
+            if (id) {
+                const original = state.rpeEntries.find(entry => entry.id === id);
+                if (!original)
+                    return;
 
-                state.players.forEach(player => {
-                    const existingEntry = state.rpeEntries.find(entry =>
-                    entry.playerId === player.id &&
-                    entry.date === date &&
-                    entry.type === type
-                    );
+                const payload = {
+                    playerId: original.playerId,
+                    date: date,
+                    type: type,
+                    status: status,
+                    rpe: rpe,
+                    duration: duration,
+                    load: load,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
 
-                    // Un "repos collectif" doit s'appliquer à tout le monde, y compris
-                    // aux joueurs ayant déjà une entrée ce jour-là (elle est écrasée),
-                    // sinon certains joueurs gardaient silencieusement leur ancien statut.
-                    const payload = {
-                        playerId: player.id,
-                        date: date,
-                        type: type,
-                        status: status,
-                        rpe: rpe,
-                        duration: duration,
-                        load: load,
-                        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                    };
+                await db.collection('rpeEntries').doc(id).set(payload, { merge: true });
 
-                    if (existingEntry) {
-                        batch.set(
-                        db.collection('rpeEntries').doc(existingEntry.id),
-                        payload,
-                        {
-                            merge: true
-                        }
-                        );
-                    } else {
-                        const newRef = db.collection('rpeEntries').doc();
-
-                        batch.set(newRef, {
-                            ...payload,
-                            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                        });
-                    }
-                });
-
-                await batch.commit();
-
-                alert(`Saisie enregistré pour ${state.players.length} joueur(s).`);
                 resetRpeForm();
                 await loadAllFromFirestore();
                 return;
             }
 
-            // CAS 2 : Saisie pour un seul joueur
-            const payload = {
-                playerId: selectedPlayerId,
-                date: date,
-                type: type,
-                status: status,
-                rpe: rpe,
-                duration: duration,
-                load: load,
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            };
+            // Nouvelle saisie : appliquée à tous les joueurs cochés (un seul ou
+            // plusieurs, "Tout cocher" permet de viser tout l'effectif).
+            const selectedIds = [...state.rpeFormSelection];
 
-            if (id) {
-                await db.collection('rpeEntries').doc(id).set(payload, {
-                    merge: true
-                });
-            } else {
+            if (!selectedIds.length) {
+                alert('Coche au moins un joueur.');
+                return;
+            }
+
+            const batch = db.batch();
+
+            selectedIds.forEach(playerId => {
                 const existingEntry = state.rpeEntries.find(entry =>
-                entry.playerId === selectedPlayerId &&
+                entry.playerId === playerId &&
                 entry.date === date &&
                 entry.type === type
                 );
 
+                const payload = {
+                    playerId: playerId,
+                    date: date,
+                    type: type,
+                    status: status,
+                    rpe: rpe,
+                    duration: duration,
+                    load: load,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
+
                 if (existingEntry) {
-                    await db.collection('rpeEntries').doc(existingEntry.id).set(payload, {
-                        merge: true
-                    });
+                    batch.set(
+                    db.collection('rpeEntries').doc(existingEntry.id),
+                    payload,
+                    { merge: true }
+                    );
                 } else {
-                    await db.collection('rpeEntries').add({
+                    const newRef = db.collection('rpeEntries').doc();
+
+                    batch.set(newRef, {
                         ...payload,
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
                 }
+            });
+
+            await batch.commit();
+
+            if (selectedIds.length > 1) {
+                alert(`Saisie enregistrée pour ${selectedIds.length} joueur(s).`);
             }
 
             resetRpeForm();
@@ -3357,7 +3340,12 @@
         qs('#rpeType').value = 'Mardi';
         qs('#rpeStatus').value = 'Présent';
         qs('#rpeValue').value = '';
-        qs('#rpeDuration').value = ''
+        qs('#rpeDuration').value = '';
+        state.rpeFormSelection.clear();
+        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        const notice = qs('#rpePlayerEditNotice');
+        if (notice)
+            notice.style.display = 'none';
     }
     function editRpe(id) {
         const e = state.rpeEntries.find(x => x.id === id);
@@ -3365,7 +3353,12 @@
             return;
         activateTab('rpe');
         qs('#rpeEditId').value = e.id;
-        qs('#rpePlayer').value = e.playerId;
+        state.rpeFormSelection = new Set([e.playerId]);
+        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        qsa('#rpePlayerSelectionList input[type="checkbox"]').forEach(cb => cb.disabled = true);
+        const notice = qs('#rpePlayerEditNotice');
+        if (notice)
+            notice.style.display = 'block';
         qs('#rpeDate').value = e.date;
         qs('#rpeType').value = e.type;
         qs('#rpeStatus').value = e.status;
@@ -3752,8 +3745,12 @@
     function resetMuscuForm() {
         qs('#muscuEditId').value = '';
         qs('#muscuDate').value = todayStr;
-        qs('#muscuPlayer').value = qs('#muscuPlayer')?.options[0]?.value || '';
         qs('#muscuStatus').value = 'Présent';
+        state.muscuFormSelection.clear();
+        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        const notice = qs('#muscuPlayerEditNotice');
+        if (notice)
+            notice.style.display = 'none';
     }
 
     function editMuscu(id) {
@@ -3762,53 +3759,90 @@
             return;
         activateTab('musculation');
         qs('#muscuEditId').value = e.id;
-        qs('#muscuPlayer').value = e.playerId;
+        state.muscuFormSelection = new Set([e.playerId]);
+        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        qsa('#muscuPlayerSelectionList input[type="checkbox"]').forEach(cb => cb.disabled = true);
+        const notice = qs('#muscuPlayerEditNotice');
+        if (notice)
+            notice.style.display = 'block';
         qs('#muscuDate').value = e.date;
         qs('#muscuStatus').value = e.status;
     }
 
     async function saveMuscu() {
         const id = qs('#muscuEditId').value;
-        const playerId = qs('#muscuPlayer').value;
         const date = qs('#muscuDate').value;
         const status = qs('#muscuStatus').value;
-
-        if (!playerId) {
-            alert('Sélectionne un joueur.');
-            return;
-        }
 
         if (!date) {
             alert('Sélectionne une date.');
             return;
         }
 
-        const payload = {
-            playerId: playerId,
-            date: date,
-            status: status,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
         try {
+            // Modification d'une entrée existante : limitée au joueur d'origine.
             if (id) {
+                const original = state.muscuEntries.find(entry => entry.id === id);
+                if (!original)
+                    return;
+
+                const payload = {
+                    playerId: original.playerId,
+                    date: date,
+                    status: status,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
+
                 await db.collection('muscuEntries').doc(id).set(payload, { merge: true });
-            } else {
+
+                resetMuscuForm();
+                await loadAllFromFirestore();
+                return;
+            }
+
+            // Nouvelle saisie : appliquée à tous les joueurs cochés.
+            const selectedIds = [...state.muscuFormSelection];
+
+            if (!selectedIds.length) {
+                alert('Coche au moins un joueur.');
+                return;
+            }
+
+            const batch = db.batch();
+
+            selectedIds.forEach(playerId => {
                 const existingEntry = state.muscuEntries.find(entry =>
                 entry.playerId === playerId &&
                 entry.date === date
                 );
 
+                const payload = {
+                    playerId: playerId,
+                    date: date,
+                    status: status,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
+
                 if (existingEntry) {
-                    await db.collection('muscuEntries')
-                    .doc(existingEntry.id)
-                    .set(payload, { merge: true });
+                    batch.set(
+                    db.collection('muscuEntries').doc(existingEntry.id),
+                    payload,
+                    { merge: true }
+                    );
                 } else {
-                    await db.collection('muscuEntries').add({
+                    const newRef = db.collection('muscuEntries').doc();
+
+                    batch.set(newRef, {
                         ...payload,
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
                 }
+            });
+
+            await batch.commit();
+
+            if (selectedIds.length > 1) {
+                alert(`Présence enregistrée pour ${selectedIds.length} joueur(s).`);
             }
 
             resetMuscuForm();
@@ -4891,6 +4925,22 @@
         renderSelectionList('#rpeSelectionList', state.rpeSelection, () => { updateRpeSelectionAverage(); updateRpeTrendChart(); });
         updateRpeSelectionAverage();
         updateRpeTrendChart();
+    });
+    qs('#rpeFormSelectAllBtn')?.addEventListener('click', () => {
+        state.players.forEach(p => state.rpeFormSelection.add(p.id));
+        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+    });
+    qs('#rpeFormSelectNoneBtn')?.addEventListener('click', () => {
+        state.rpeFormSelection.clear();
+        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+    });
+    qs('#muscuFormSelectAllBtn')?.addEventListener('click', () => {
+        state.players.forEach(p => state.muscuFormSelection.add(p.id));
+        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+    });
+    qs('#muscuFormSelectNoneBtn')?.addEventListener('click', () => {
+        state.muscuFormSelection.clear();
+        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
     });
     qs('#hooperSelectAllBtn')?.addEventListener('click', () => {
         state.players.forEach(p => state.hooperSelection.add(p.id));
