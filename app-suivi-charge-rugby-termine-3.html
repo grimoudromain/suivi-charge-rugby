@@ -300,6 +300,10 @@
         gap:16px
     }
 
+    .split > .card {
+        min-width: 0;
+    }
+
     .stack {
         display: grid;
         gap:10px
@@ -323,6 +327,109 @@
         background: var(--primary);
         border-color: var(--primary);
         color:#fff
+    }
+
+    .player-picker-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 6px;
+    }
+
+    .btn-mini {
+        border: none;
+        background: transparent;
+        color: var(--primary);
+        font-size: .8rem;
+        font-weight: 600;
+        padding: 4px 6px;
+        border-radius: 8px;
+    }
+
+    .btn-mini:hover {
+        background: var(--primary2);
+    }
+
+    .player-picker {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface2);
+        overflow: hidden;
+    }
+
+    .player-picker-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+    }
+
+    .player-picker-search {
+        flex: 1;
+        min-width: 0;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface2);
+        color: var(--text);
+        font-size: .85rem;
+    }
+
+    .player-picker-count {
+        font-size: .78rem;
+        color: var(--muted);
+        white-space: nowrap;
+        font-weight: 600;
+    }
+
+    .player-picker-grid {
+        max-height: 220px;
+        overflow: auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+        gap: 4px;
+        padding: 10px;
+        min-width: 0;
+    }
+
+    .player-picker-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 10px;
+        font-size: .85rem;
+        cursor: pointer;
+        transition: background .12s ease;
+    }
+
+    .player-picker-item:hover {
+        background: var(--primary2);
+    }
+
+    .player-picker-item.is-checked {
+        background: var(--primary2);
+        font-weight: 600;
+    }
+
+    .player-picker-item input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        accent-color: var(--primary);
+    }
+
+    .player-picker-item input[type="checkbox"]:disabled {
+        cursor: not-allowed;
+    }
+
+    .player-picker-item:has(input:disabled) {
+        opacity: .6;
+        cursor: not-allowed;
     }
 
     .table-wrap {
@@ -945,12 +1052,14 @@
                             <input type="hidden" id="rpeEditId">
                             <div class="field">
                                 <label>Joueur(s)</label>
-                                <p class="muted mini" id="rpePlayerEditNotice" style="display:none">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
-                                <div class="actions" style="margin-bottom:6px">
-                                    <button type="button" class="btn" id="rpeFormSelectAllBtn">Tout cocher</button>
-                                    <button type="button" class="btn" id="rpeFormSelectNoneBtn">Tout décocher</button>
+                                <div class="player-picker-bar">
+                                    <p class="muted mini" id="rpePlayerEditNotice" style="display:none;margin:0">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
+                                    <div class="actions">
+                                        <button type="button" class="btn-mini" id="rpeFormSelectAllBtn">Tout cocher</button>
+                                        <button type="button" class="btn-mini" id="rpeFormSelectNoneBtn">Tout décocher</button>
+                                    </div>
                                 </div>
-                                <div id="rpePlayerSelectionList" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:12px;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px"></div>
+                                <div id="rpePlayerSelectionList"></div>
                             </div>
                             <div class="field">
                                 <label>Date</label>
@@ -1137,12 +1246,14 @@
                             <input type="hidden" id="muscuEditId">
                             <div class="field">
                                 <label>Joueur(s)</label>
-                                <p class="muted mini" id="muscuPlayerEditNotice" style="display:none">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
-                                <div class="actions" style="margin-bottom:6px">
-                                    <button type="button" class="btn" id="muscuFormSelectAllBtn">Tout cocher</button>
-                                    <button type="button" class="btn" id="muscuFormSelectNoneBtn">Tout décocher</button>
+                                <div class="player-picker-bar">
+                                    <p class="muted mini" id="muscuPlayerEditNotice" style="display:none;margin:0">Modification d'une entrée existante : liée à ce joueur uniquement.</p>
+                                    <div class="actions">
+                                        <button type="button" class="btn-mini" id="muscuFormSelectAllBtn">Tout cocher</button>
+                                        <button type="button" class="btn-mini" id="muscuFormSelectNoneBtn">Tout décocher</button>
+                                    </div>
                                 </div>
-                                <div id="muscuPlayerSelectionList" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:12px;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px"></div>
+                                <div id="muscuPlayerSelectionList"></div>
                             </div>
                             <div class="field">
                                 <label>Date</label>
@@ -2146,7 +2257,7 @@
         positionSel.value = positionsOrdered.includes(positionVal) ? positionVal : 'all';
         searchSel.value = playersSorted.some(p => p.id === searchVal) ? searchVal : '';
 
-        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        renderPlayerPicker('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
 
         const hooperPlayer = qs('#hooperPlayer');
         if (hooperPlayer) {
@@ -2154,7 +2265,7 @@
             .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
             .join('');
         }
-        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
         const injuryPlayer = qs('#injuryPlayer');
         if (injuryPlayer) {
             injuryPlayer.innerHTML = playersSorted
@@ -2224,6 +2335,73 @@
                 else
                     selectionSet.delete(cb.dataset.playerId);
                 onToggle();
+            });
+        });
+    }
+
+    // Sélecteur de joueurs pour les formulaires de saisie RPE / Musculation :
+    // barre de recherche + compteur + grille de cases, plus lisible que
+    // renderSelectionList pour choisir rapidement parmi tout l'effectif.
+    function renderPlayerPicker(containerId, selectionSet, onToggle) {
+        const container = qs(containerId);
+        if (!container)
+            return;
+
+        container.classList.add('player-picker');
+
+        const playersSorted = [...state.players].sort((a, b) =>
+        `${a.lastName || ''} ${a.firstName || ''}`.localeCompare(
+        `${b.lastName || ''} ${b.firstName || ''}`,
+        'fr',
+        { sensitivity: 'base' }
+        )
+        );
+
+        const validIds = new Set(playersSorted.map(p => p.id));
+        [...selectionSet].forEach(id => {
+            if (!validIds.has(id))
+                selectionSet.delete(id);
+        });
+
+        const updateCount = () => {
+            const countEl = container.querySelector('.player-picker-count');
+            if (countEl)
+                countEl.textContent = `${selectionSet.size}/${playersSorted.length} sélectionné(s)`;
+        };
+
+        container.innerHTML = `
+      <div class="player-picker-toolbar">
+        <input type="text" class="player-picker-search" placeholder="Rechercher un joueur...">
+        <span class="player-picker-count">${selectionSet.size}/${playersSorted.length} sélectionné(s)</span>
+      </div>
+      <div class="player-picker-grid">
+        ${playersSorted.map(p => `
+          <label class="player-picker-item${selectionSet.has(p.id) ? ' is-checked' : ''}">
+            <input type="checkbox" data-player-id="${p.id}" ${selectionSet.has(p.id) ? 'checked' : ''}>
+            <span>${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</span>
+          </label>
+        `).join('')}
+      </div>
+    `;
+
+        container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.addEventListener('change', () => {
+                if (cb.checked)
+                    selectionSet.add(cb.dataset.playerId);
+                else
+                    selectionSet.delete(cb.dataset.playerId);
+                cb.closest('.player-picker-item')?.classList.toggle('is-checked', cb.checked);
+                updateCount();
+                onToggle();
+            });
+        });
+
+        const searchEl = container.querySelector('.player-picker-search');
+        searchEl?.addEventListener('input', () => {
+            const q = searchEl.value.trim().toLowerCase();
+            container.querySelectorAll('.player-picker-item').forEach(label => {
+                const name = label.textContent.trim().toLowerCase();
+                label.style.display = !q || name.includes(q) ? '' : 'none';
             });
         });
     }
@@ -3342,7 +3520,7 @@
         qs('#rpeValue').value = '';
         qs('#rpeDuration').value = '';
         state.rpeFormSelection.clear();
-        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        renderPlayerPicker('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
         const notice = qs('#rpePlayerEditNotice');
         if (notice)
             notice.style.display = 'none';
@@ -3354,7 +3532,7 @@
         activateTab('rpe');
         qs('#rpeEditId').value = e.id;
         state.rpeFormSelection = new Set([e.playerId]);
-        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        renderPlayerPicker('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
         qsa('#rpePlayerSelectionList input[type="checkbox"]').forEach(cb => cb.disabled = true);
         const notice = qs('#rpePlayerEditNotice');
         if (notice)
@@ -3747,7 +3925,7 @@
         qs('#muscuDate').value = todayStr;
         qs('#muscuStatus').value = 'Présent';
         state.muscuFormSelection.clear();
-        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
         const notice = qs('#muscuPlayerEditNotice');
         if (notice)
             notice.style.display = 'none';
@@ -3760,7 +3938,7 @@
         activateTab('musculation');
         qs('#muscuEditId').value = e.id;
         state.muscuFormSelection = new Set([e.playerId]);
-        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
         qsa('#muscuPlayerSelectionList input[type="checkbox"]').forEach(cb => cb.disabled = true);
         const notice = qs('#muscuPlayerEditNotice');
         if (notice)
@@ -4928,19 +5106,19 @@
     });
     qs('#rpeFormSelectAllBtn')?.addEventListener('click', () => {
         state.players.forEach(p => state.rpeFormSelection.add(p.id));
-        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        renderPlayerPicker('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
     });
     qs('#rpeFormSelectNoneBtn')?.addEventListener('click', () => {
         state.rpeFormSelection.clear();
-        renderSelectionList('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
+        renderPlayerPicker('#rpePlayerSelectionList', state.rpeFormSelection, () => {});
     });
     qs('#muscuFormSelectAllBtn')?.addEventListener('click', () => {
         state.players.forEach(p => state.muscuFormSelection.add(p.id));
-        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
     });
     qs('#muscuFormSelectNoneBtn')?.addEventListener('click', () => {
         state.muscuFormSelection.clear();
-        renderSelectionList('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+        renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
     });
     qs('#hooperSelectAllBtn')?.addEventListener('click', () => {
         state.players.forEach(p => state.hooperSelection.add(p.id));
