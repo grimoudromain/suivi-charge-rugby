@@ -520,6 +520,10 @@
                     <span>Hooper</span>
                     <span class="tag">Staff</span>
                 </button>
+                <button data-tab="musculation">
+                    <span>Musculation</span>
+                    <span class="tag">Staff</span>
+                </button>
                 <button data-tab="blessures">
                     <span>Blessures</span>
                     <span class="tag">Staff</span>
@@ -1120,6 +1124,70 @@
                     </div>
                 </div>
             </section>
+            <section class="section" id="musculation">
+                <div class="split">
+                    <div class="card panel">
+                        <h3>Ajouter / modifier une présence musculation</h3>
+                        <div class="stack">
+                            <input type="hidden" id="muscuEditId">
+                            <div class="field">
+                                <label>Joueur</label>
+                                <select id="muscuPlayer"></select>
+                            </div>
+                            <div class="field">
+                                <label>Date</label>
+                                <input id="muscuDate" type="date">
+                            </div>
+                            <div class="field">
+                                <label>Statut</label>
+                                <select id="muscuStatus">
+                                    <option>Présent</option>
+                                    <option>Absent</option>
+                                </select>
+                            </div>
+                            <div class="actions">
+                                <button class="btn primary" id="saveMuscuBtn">Enregistrer</button>
+                                <button class="btn" id="resetMuscuBtn">Réinitialiser</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card panel">
+                        <h3>Historique musculation</h3>
+                        <div class="table-wrap">
+                            <table class="table">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Joueur</th>
+                                        <th>Statut</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="muscuTable"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="card panel" style="margin-top:18px">
+                    <h3>Bilan présence musculation</h3>
+                    <p class="muted mini">Nombre de séances de musculation faites par joueur, sur le nombre total de séances de musculation de son équipe sur la période — respecte les filtres équipe/groupe/poste/joueur et période en haut de page.</p>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>Joueur</th>
+                                    <th>Poste</th>
+                                    <th>Présent</th>
+                                    <th>Absent</th>
+                                    <th>Séances faites / équipe</th>
+                                    <th>%</th>
+                                </tr>
+                            </thead>
+                            <tbody id="muscuSummaryTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
             <section class="section" id="blessures">
                 <div class="split">
                     <div class="card panel">
@@ -1535,6 +1603,7 @@
         players: [],
         rpeEntries: [],
         hooperEntries: [],
+        muscuEntries: [],
         injuries: [],
         playerWeights: [],
         rpeTargets: {},
@@ -2077,6 +2146,12 @@
         const hooperPlayer = qs('#hooperPlayer');
         if (hooperPlayer) {
             hooperPlayer.innerHTML = playersSorted
+            .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
+            .join('');
+        }
+        const muscuPlayer = qs('#muscuPlayer');
+        if (muscuPlayer) {
+            muscuPlayer.innerHTML = playersSorted
             .map(p => `<option value="${p.id}">${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</option>`)
             .join('');
         }
@@ -3554,6 +3629,223 @@
             alert('Erreur lors de la suppression du Hooper.');
         }
     }
+
+    function renderMuscuTable() {
+        const tbody = qs('#muscuTable');
+        if (!tbody)
+            return;
+
+        const visibleIds = filteredPlayerIds();
+        const period = qs('#periodFilter')?.value || '28';
+        const status = qs('#statusFilter')?.value || 'all';
+
+        const entries = state.muscuEntries
+        .filter(e => visibleIds.has(e.playerId))
+        .filter(e => matchesPeriod(e, period))
+        .filter(e => matchesStatus(e, status))
+        .sort((a, b) => {
+            const dateCompare = (b.date || '').localeCompare(a.date || '');
+            if (dateCompare !== 0)
+                return dateCompare;
+
+            const playerA = state.players.find(player => player.id === a.playerId);
+            const playerB = state.players.find(player => player.id === b.playerId);
+
+            const nameA = `${playerA?.lastName || ''} ${playerA?.firstName || ''}`;
+            const nameB = `${playerB?.lastName || ''} ${playerB?.firstName || ''}`;
+
+            return nameA.localeCompare(nameB, 'fr', { sensitivity: 'base' });
+        });
+
+        tbody.innerHTML = entries.map(entry => {
+            const player = state.players.find(player => player.id === entry.playerId);
+            const playerName = player
+            ? `${(player.lastName || '').toUpperCase()} ${player.firstName || ''}`
+            : (entry.playerName || `Joueur introuvable (${entry.playerId})`);
+
+            return `
+      <tr>
+        <td>${entry.date || ''}</td>
+        <td>${playerName}</td>
+        <td>${entry.status || ''}</td>
+        <td>
+          <div class="actions">
+            <button class="btn" data-edit-muscu="${entry.id}">Modifier</button>
+            <button class="btn" data-delete-muscu="${entry.id}">Supprimer</button>
+          </div>
+        </td>
+      </tr>
+    `;
+        }).join('');
+
+        qsa('[data-edit-muscu]').forEach(button =>
+        button.addEventListener('click', () => editMuscu(button.dataset.editMuscu))
+        );
+
+        qsa('[data-delete-muscu]').forEach(button =>
+        button.addEventListener('click', () => deleteMuscu(button.dataset.deleteMuscu))
+        );
+    }
+
+    // Dates (une par séance réelle) où au moins une présence/absence musculation
+    // a été saisie pour l'équipe donnée — sert de dénominateur "total séances
+    // musculation de l'équipe", comme pour le bilan de l'onglet Disponibilités.
+    function computeTeamMuscuSessionDates(team, period) {
+        const teamPlayerIds = new Set(
+            state.players.filter(p => p.team === team).map(p => p.id)
+        );
+        const dates = new Set();
+        state.muscuEntries.forEach(e => {
+            if (!teamPlayerIds.has(e.playerId))
+                return;
+            if (!matchesPeriod(e, period))
+                return;
+            dates.add(e.date);
+        });
+        return dates;
+    }
+
+    function renderMuscuSummary() {
+        const tbody = qs('#muscuSummaryTable');
+        if (!tbody)
+            return;
+
+        const period = qs('#periodFilter')?.value || '28';
+        const players = [...filteredPlayers()].sort((a, b) =>
+        `${a.lastName || ''} ${a.firstName || ''}`.localeCompare(
+        `${b.lastName || ''} ${b.firstName || ''}`,
+        'fr',
+        { sensitivity: 'base' }
+        )
+        );
+
+        const teamSessionCache = {};
+        const getTeamSessionCount = team => {
+            if (!(team in teamSessionCache))
+                teamSessionCache[team] = computeTeamMuscuSessionDates(team, period).size;
+            return teamSessionCache[team];
+        };
+
+        tbody.innerHTML = players.map(p => {
+            const entries = state.muscuEntries
+            .filter(e => e.playerId === p.id)
+            .filter(e => matchesPeriod(e, period));
+
+            const present = entries.filter(e => e.status === 'Présent').length;
+            const absent = entries.filter(e => e.status === 'Absent').length;
+            const teamSessionCount = getTeamSessionCount(p.team);
+            const pct = teamSessionCount ? Math.round((present / teamSessionCount) * 100) : 0;
+
+            return `
+      <tr>
+        <td>${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</td>
+        <td><span style="${positionBadgeStyle(p.position)}">${p.position || 'Non renseigné'}</span></td>
+        <td>${present}</td>
+        <td>${absent}</td>
+        <td>${present}/${teamSessionCount}</td>
+        <td>${pct}%</td>
+      </tr>
+    `;
+        }).join('');
+    }
+
+    function resetMuscuForm() {
+        qs('#muscuEditId').value = '';
+        qs('#muscuDate').value = todayStr;
+        qs('#muscuPlayer').value = qs('#muscuPlayer')?.options[0]?.value || '';
+        qs('#muscuStatus').value = 'Présent';
+    }
+
+    function editMuscu(id) {
+        const e = state.muscuEntries.find(x => x.id === id);
+        if (!e)
+            return;
+        activateTab('musculation');
+        qs('#muscuEditId').value = e.id;
+        qs('#muscuPlayer').value = e.playerId;
+        qs('#muscuDate').value = e.date;
+        qs('#muscuStatus').value = e.status;
+    }
+
+    async function saveMuscu() {
+        const id = qs('#muscuEditId').value;
+        const playerId = qs('#muscuPlayer').value;
+        const date = qs('#muscuDate').value;
+        const status = qs('#muscuStatus').value;
+
+        if (!playerId) {
+            alert('Sélectionne un joueur.');
+            return;
+        }
+
+        if (!date) {
+            alert('Sélectionne une date.');
+            return;
+        }
+
+        const payload = {
+            playerId: playerId,
+            date: date,
+            status: status,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+
+        try {
+            if (id) {
+                await db.collection('muscuEntries').doc(id).set(payload, { merge: true });
+            } else {
+                const existingEntry = state.muscuEntries.find(entry =>
+                entry.playerId === playerId &&
+                entry.date === date
+                );
+
+                if (existingEntry) {
+                    await db.collection('muscuEntries')
+                    .doc(existingEntry.id)
+                    .set(payload, { merge: true });
+                } else {
+                    await db.collection('muscuEntries').add({
+                        ...payload,
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                }
+            }
+
+            resetMuscuForm();
+            await loadAllFromFirestore();
+        } catch (err) {
+            console.error('Erreur enregistrement musculation', err);
+            alert('Erreur lors de l’enregistrement de la présence musculation.');
+        }
+    }
+
+    async function deleteMuscu(id) {
+        const entry = state.muscuEntries.find(x => x.id === id);
+        if (!entry)
+            return;
+
+        const confirmed = window.confirm(
+        `Supprimer la présence musculation du ${entry.date} ?`
+        );
+        if (!confirmed)
+            return;
+
+        try {
+            await db.collection('muscuEntries').doc(id).delete();
+
+            state.muscuEntries = state.muscuEntries.filter(x => x.id !== id);
+
+            if (qs('#muscuEditId').value === id) {
+                resetMuscuForm();
+            }
+
+            await loadAllFromFirestore();
+        } catch (err) {
+            console.error('Erreur suppression musculation', err);
+            alert('Erreur lors de la suppression de la présence musculation.');
+        }
+    }
+
     function resetInjuryForm() {
         qs('#injuryEditId').value = '';
         qs('#injuryPlayer').value = '';
@@ -4405,6 +4697,7 @@
             joueurs: 'Joueurs',
             rpe: 'RPE',
             hooper: 'Hooper',
+            musculation: 'Musculation',
             blessures: 'Blessures',
             bilan: 'Bilan saison',
             'player-access': 'Interface joueurs'
@@ -4416,6 +4709,7 @@
             joueurs: 'Création, modification et suppression des fiches joueurs.',
             rpe: 'Gestion des RPE par joueur.',
             hooper: 'Gestion des scores Hooper.',
+            musculation: 'Présences en musculation.',
             blessures: 'Registre et historique des blessures.',
             bilan: 'Synthèse de saison, équipe ou joueur par joueur.',
             'player-access': 'Interface dédiée aux joueurs.'
@@ -4429,6 +4723,8 @@
         renderAvailability();
         renderRpeTable();
         renderHooperTable();
+        renderMuscuTable();
+        renderMuscuSummary();
         renderPlayersAdmin();
         renderInjuriesTable();
         renderSeasonReport();
@@ -4440,10 +4736,11 @@
     }
 
     async function loadAllFromFirestore() {
-        const [playersSnap, rpeSnap, hooperSnap, weightsSnap, injuriesSnap, rpeTargetsDoc, weekLabelsDoc] = await Promise.all([
+        const [playersSnap, rpeSnap, hooperSnap, muscuSnap, weightsSnap, injuriesSnap, rpeTargetsDoc, weekLabelsDoc] = await Promise.all([
         db.collection('players').get(),
         db.collection('rpeEntries').get(),
         db.collection('hooperEntries').get(),
+        db.collection('muscuEntries').get(),
         db.collection('playerWeights').get(),
         db.collection('injuries').get(),
         db.collection('settings').doc('rpeTargets').get(),
@@ -4458,6 +4755,10 @@
             ...doc.data()
         }));
         state.hooperEntries = hooperSnap.docs.map(doc => ({
+            id: doc.id,
+            ...doc.data()
+        }));
+        state.muscuEntries = muscuSnap.docs.map(doc => ({
             id: doc.id,
             ...doc.data()
         }));
@@ -4573,6 +4874,8 @@
 
     qs('#saveHooperBtn').addEventListener('click', saveHooper);
     qs('#resetHooperBtn').addEventListener('click', resetHooperForm);
+    qs('#saveMuscuBtn')?.addEventListener('click', saveMuscu);
+    qs('#resetMuscuBtn')?.addEventListener('click', resetMuscuForm);
     qs('#savePlayerHooperBtn')?.addEventListener('click', savePlayerHooper);
 
     qs('#saveRpeTargetsBtn')?.addEventListener('click', saveRpeTargets);
@@ -4631,6 +4934,7 @@
 
     qs('#rpeDate').value = todayStr;
     qs('#hooperDate').value = todayStr;
+    qs('#muscuDate').value = todayStr;
     qs('#playerWeightDate').value = todayStr;
     qs('#injuryDate').value = todayStr;
 
