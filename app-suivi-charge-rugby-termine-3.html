@@ -1247,6 +1247,9 @@
                 </div>
             </section>
             <section class="section" id="musculation">
+                <div class="actions" style="margin-bottom:14px">
+                    <button type="button" class="btn primary" id="goToMuscuBilanBtn">Aller au bilan des présences ↓</button>
+                </div>
                 <div class="split">
                     <div class="card panel">
                         <h3>Ajouter / modifier une présence musculation</h3>
@@ -1297,7 +1300,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="card panel" style="margin-top:18px">
+                <div class="card panel" id="muscuBilanCard" style="margin-top:18px">
                     <h3>Bilan présence musculation</h3>
                     <p class="muted mini">Nombre de séances de musculation faites par joueur, sur le nombre total de séances de musculation de son équipe sur la période — respecte les filtres équipe/groupe/poste/joueur et période en haut de page.</p>
                     <div class="table-wrap">
@@ -5127,6 +5130,9 @@
     qs('#muscuFormSelectNoneBtn')?.addEventListener('click', () => {
         state.muscuFormSelection.clear();
         renderPlayerPicker('#muscuPlayerSelectionList', state.muscuFormSelection, () => {});
+    });
+    qs('#goToMuscuBilanBtn')?.addEventListener('click', () => {
+        qs('#muscuBilanCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     qs('#hooperSelectAllBtn')?.addEventListener('click', () => {
         state.players.forEach(p => state.hooperSelection.add(p.id));
