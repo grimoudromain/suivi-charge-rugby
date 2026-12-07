@@ -5697,7 +5697,7 @@ th { background: #f2f2f2; }
                 const matchCount = matchEntries.length;
                 const totalMinutes = ptEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
                 return { p, sessionsPlayed: present + partial, teamTotal, matchCount, matchMinutes, totalMinutes, avgPerMatch: matchCount ? matchMinutes / matchCount : 0 };
-            });
+            }).sort((a, b) => b.matchMinutes - a.matchMinutes);
 
             // ---- 7. Musculation ----
             const muscuTeamCache = {};
@@ -5712,7 +5712,7 @@ th { background: #f2f2f2; }
                 const absent = entries.filter(e => e.status === 'Absent').length;
                 const teamTotal = getMuscuTeamCount(p.team);
                 return { p, present, absent, teamTotal, pct: teamTotal ? Math.round((present / teamTotal) * 100) : 0 };
-            });
+            }).sort((a, b) => b.pct - a.pct);
 
             // ---- 8. Une fiche par joueur du périmètre filtré ----
             const fichesHtml = players.map(p => {
@@ -5798,7 +5798,7 @@ th { background: #f2f2f2; }
           </div>
         </div>
 
-        <h3 class="section-start">Présence &amp; temps de jeu <span class="count-tag">A–Z</span></h3>
+        <h3 class="section-start">Présence &amp; temps de jeu <span class="count-tag">classement par minutes jouées</span></h3>
         <div class="card">
           <table>
             <thead><tr><th>Joueur</th><th>Poste</th><th>Séances / équipe</th><th>Matchs</th><th>Min. match</th><th>Min. total</th><th>Moy. min/match</th></tr></thead>
@@ -5808,7 +5808,7 @@ th { background: #f2f2f2; }
           </table>
         </div>
 
-        <h3 class="section-start">Musculation <span class="count-tag">A–Z</span></h3>
+        <h3 class="section-start">Musculation <span class="count-tag">classement par assiduité</span></h3>
         <div class="card">
           <table>
             <thead><tr><th>Joueur</th><th>Poste</th><th>Présent</th><th>Absent</th><th>Séances / équipe</th><th>%</th></tr></thead>
