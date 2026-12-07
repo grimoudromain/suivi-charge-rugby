@@ -5537,13 +5537,17 @@ th { background: #f2f2f2; }
             const matchCount = matchEntries.length;
             const avgPerMatch = matchCount ? matchMinutes / matchCount : 0;
 
+            const teamSessionsSolo = computeTeamSessionDates(selectedPlayer.team, period).size;
+            const sessionsPlayedSolo = ptEntries.length ? new Set(ptEntries.map(e => e.date)).size : 0;
+
             const rpeTrendImg = buildRpeTrendImage([selectedPlayer], `Évolution RPE moyen — ${playerLabel}`);
             const acwrTrendImg = buildAcwrTrendImage(selectedPlayer);
 
             bodyHtml = `
-        <h2>${playerLabel}</h2>
+        <h2>${playerLabel} — ${selectedPlayer.position || ''} (${selectedPlayer.team || ''})</h2>
         <div class="kpis">
           <div class="kpi"><div class="label">Disponibilité (période)</div><div class="value">${fmt(m.dispo)}%</div></div>
+          <div class="kpi"><div class="label">Séances / équipe</div><div class="value">${sessionsPlayedSolo}/${teamSessionsSolo}</div></div>
           <div class="kpi"><div class="label">Min. match (période)</div><div class="value">${matchMinutes}</div></div>
           <div class="kpi"><div class="label">Matchs</div><div class="value">${matchCount}</div></div>
           <div class="kpi"><div class="label">Min/match moy.</div><div class="value">${avgPerMatch.toFixed(0)}</div></div>
@@ -5564,9 +5568,101 @@ th { background: #f2f2f2; }
         ` : '<p class="mini">Aucune blessure enregistrée sur cette période.</p>'}
       `;
         } else {
+            // ---- 1. Charge hebdomadaire, avec les chiffres (pas juste la moyenne) ----
+            const chargeEntries = state.rpeEntries.filter(e => visibleIds.has(e.playerId) && matchesPeriod(e, period));
+            const weekAgg = {};
+            chargeEntries.forEach(e => {
+                const wk = getWeekLabel(e.date);
+                if (!weekAgg[wk])
+                    weekAgg[wk] = { load: 0, rpeSum: 0, rpeCount: 0 };
+                weekAgg[wk].load += Number(e.load || 0);
+                if ((e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0) {
+                    weekAgg[wk].rpeSum += Number(e.rpe);
+                    weekAgg[wk].rpeCount += 1;
+                }
+            });
+            const weekKeysFull = allWeekKeysInRange(chargeEntries);
+            let prevLoad = null;
+            const weeklyRows = weekKeysFull.map(wk => {
+                const agg = weekAgg[wk] || { load: 0, rpeSum: 0, rpeCount: 0 };
+                const rpeAvg = agg.rpeCount ? agg.rpeSum / agg.rpeCount : null;
+                let variation = '—';
+                if (agg.load === 0) {
+                    variation = 'Off';
+                } else if (prevLoad) {
+                    const pct = Math.round(((agg.load - prevLoad) / prevLoad) * 100);
+                    variation = (pct >= 0 ? '▲ ' : '▼ ') + Math.abs(pct) + '%';
+                }
+                if (agg.load > 0)
+                    prevLoad = agg.load;
+                return { label: state.weekLabels[wk] || wk, load: Math.round(agg.load), rpeAvg, variation };
+            });
+
+            // ---- 2. Charge quotidienne, depuis le premier jour de la plage ----
+            const dailySeries = buildZeroFilledDailySeries(chargeEntries);
+            const dailyChartImg = dailySeries.length ? chartConfigToImage({
+                type: 'bar',
+                data: {
+                    labels: dailySeries.map(d => d.date),
+                    datasets: [{ label: 'Charge quotidienne', data: dailySeries.map(d => d.load), backgroundColor: 'rgba(10,58,134,.5)' }]
+                },
+                options: {
+                    plugins: { legend: { display: false } },
+                    scales: { x: { ticks: { maxTicksLimit: 10, autoSkip: true } } }
+                }
+            }, 760, 220) : null;
+
+            // ---- 3. Charge par match ----
+            const matchAgg = {};
+            chargeEntries.filter(e => e.type === 'Match' && (e.status === 'Présent' || e.status === 'Partiel')).forEach(e => {
+                if (!matchAgg[e.date])
+                    matchAgg[e.date] = { players: new Set(), loadSum: 0, rpeSum: 0, rpeCount: 0, durSum: 0, durCount: 0 };
+                const m = matchAgg[e.date];
+                m.players.add(e.playerId);
+                m.loadSum += Number(e.load || 0);
+                if (Number(e.rpe) > 0) { m.rpeSum += Number(e.rpe); m.rpeCount++; }
+                if (Number(e.duration) > 0) { m.durSum += Number(e.duration); m.durCount++; }
+            });
+            const matchRows = Object.keys(matchAgg).sort().map(date => {
+                const m = matchAgg[date];
+                const wk = getWeekLabel(date);
+                return {
+                    date,
+                    opponent: state.weekLabels[wk] || '—',
+                    nbJoueurs: m.players.size,
+                    chargeMoy: m.players.size ? Math.round(m.loadSum / m.players.size) : 0,
+                    rpeMoy: m.rpeCount ? (m.rpeSum / m.rpeCount).toFixed(1) : '-',
+                    dureeMoy: m.durCount ? Math.round(m.durSum / m.durCount) : 0
+                };
+            });
+
+            // ---- 4. Effectif par poste ----
+            const byPos = {};
+            players.forEach(p => {
+                const pos = normalizePosition(p.position) || 'Non renseigné';
+                (byPos[pos] = byPos[pos] || []).push(p);
+            });
+            const posKeys = Object.keys(byPos).sort((a, b) => sortByRugbyPosition(a, b));
+            const posTableRows = posKeys.map(pos => {
+                const posPlayers = [...byPos[pos]].sort((a, b) =>
+                `${a.lastName || ''} ${a.firstName || ''}`.localeCompare(`${b.lastName || ''} ${b.firstName || ''}`, 'fr', { sensitivity: 'base' })
+                );
+                const rows = posPlayers.map(p => {
+                    const m = playerMetrics(p);
+                    return `<tr><td>${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</td><td>${fmt(m.load7)}</td><td>${m.acwr.toFixed(2)}</td><td>${m.rpeAvg.toFixed(1)}</td><td>${fmt(m.dispo)}%</td><td>${m.alert}</td></tr>`;
+                }).join('');
+                return `<tr><td colspan="6" style="background:#f2f2f2;font-weight:700">${pos} (${posPlayers.length})</td></tr>${rows}`;
+            }).join('');
+
+            // ---- 5. Blessures complètes (pas seulement en cours) ----
+            const injuryRows = [...scopedInjuries].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(inj => {
+                const player = state.players.find(p => p.id === inj.playerId);
+                const name = player ? `${(player.lastName || '').toUpperCase()} ${player.firstName || ''}` : (inj.playerId || '');
+                return `<tr><td>${name}</td><td>${player?.position || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.date || ''}</td><td>${inj.actualReturn || inj.expectedReturn || '—'}</td><td>${inj.status || ''}</td></tr>`;
+            }).join('');
+
             const byBodyPart = {};
             const byPosition = {};
-
             scopedInjuries.forEach(inj => {
                 const zone = inj.bodyPart || 'Non renseigné';
                 byBodyPart[zone] = (byBodyPart[zone] || 0) + 1;
@@ -5575,65 +5671,128 @@ th { background: #f2f2f2; }
                 byPosition[pos] = (byPosition[pos] || 0) + 1;
             });
 
-            const loadEntries = state.rpeEntries.filter(e => visibleIds.has(e.playerId) && matchesPeriod(e, period));
-            const byWeek = {};
-            loadEntries.forEach(e => {
-                const week = getWeekLabel(e.date);
-                byWeek[week] = (byWeek[week] || 0) + Number(e.load || 0);
-            });
-            const weekKeys = Object.keys(byWeek).sort((a, b) => a.localeCompare(b));
-            const loadChartImg = weekKeys.length ? chartConfigToImage({
-                type: 'line',
-                data: {
-                    labels: weekKeys.map(w => state.weekLabels[w] || w),
-                    datasets: [{
-                        label: 'Charge totale équipe / semaine',
-                        data: weekKeys.map(w => byWeek[w]),
-                        borderColor: '#0a3a86',
-                        backgroundColor: 'rgba(10,58,134,.12)',
-                        fill: true,
-                        tension: .2
-                    }]
-                },
-                options: { plugins: { legend: { display: false } } }
-            }, 760, 280) : null;
-
-            const ptRows = players.map(p => {
-                const entries = state.rpeEntries.filter(e =>
-                e.playerId === p.id &&
-                (e.status === 'Présent' || e.status === 'Partiel') &&
-                matchesPeriod(e, period)
-                );
-                const matchEntries = entries.filter(e => e.type === 'Match');
+            // ---- 6. Présence & temps de jeu (séances/équipe + minutes) ----
+            const teamSessionCache = {};
+            const getTeamSessionCount = team => {
+                if (!(team in teamSessionCache))
+                    teamSessionCache[team] = computeTeamSessionDates(team, period).size;
+                return teamSessionCache[team];
+            };
+            const presenceRows = players.map(p => {
+                const entries = state.rpeEntries.filter(e => e.playerId === p.id && matchesPeriod(e, period) && !isRestStatus(e.status));
+                const present = entries.filter(e => e.status === 'Présent').length;
+                const partial = entries.filter(e => e.status === 'Partiel').length;
+                const teamTotal = getTeamSessionCount(p.team);
+                const ptEntries = state.rpeEntries.filter(e => e.playerId === p.id && (e.status === 'Présent' || e.status === 'Partiel') && matchesPeriod(e, period));
+                const matchEntries = ptEntries.filter(e => e.type === 'Match');
                 const matchMinutes = matchEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
-                const totalMinutes = entries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
                 const matchCount = matchEntries.length;
-                return { p, matchCount, matchMinutes, totalMinutes, avgPerMatch: matchCount ? matchMinutes / matchCount : 0 };
+                const totalMinutes = ptEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
+                return { p, sessionsPlayed: present + partial, teamTotal, matchCount, matchMinutes, totalMinutes, avgPerMatch: matchCount ? matchMinutes / matchCount : 0 };
             }).sort((a, b) => b.matchMinutes - a.matchMinutes);
 
+            // ---- 7. Musculation ----
+            const muscuTeamCache = {};
+            const getMuscuTeamCount = team => {
+                if (!(team in muscuTeamCache))
+                    muscuTeamCache[team] = computeTeamMuscuSessionDates(team, period).size;
+                return muscuTeamCache[team];
+            };
+            const muscuRows = players.map(p => {
+                const entries = state.muscuEntries.filter(e => e.playerId === p.id && matchesPeriod(e, period));
+                const present = entries.filter(e => e.status === 'Présent').length;
+                const absent = entries.filter(e => e.status === 'Absent').length;
+                const teamTotal = getMuscuTeamCount(p.team);
+                return { p, present, absent, teamTotal, pct: teamTotal ? Math.round((present / teamTotal) * 100) : 0 };
+            }).sort((a, b) => b.pct - a.pct);
+
+            // ---- 8. Une fiche par joueur du périmètre filtré ----
+            const fichesHtml = players.map(p => {
+                const m = playerMetrics(p);
+                const playerLabel = `${(p.lastName || '').toUpperCase()} ${p.firstName || ''}`;
+                const playerInjuries = scopedInjuries.filter(inj => inj.playerId === p.id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+                const presRow = presenceRows.find(r => r.p.id === p.id);
+                const rpeImg = buildRpeTrendImage([p], `RPE moyen — ${playerLabel}`);
+                const acwrImg = buildAcwrTrendImage(p);
+                return `
+          <div class="fiche">
+            <h3>${playerLabel} — ${p.position || ''} (${p.team || ''})</h3>
+            <div class="kpis">
+              <div class="kpi"><div class="label">ACWR</div><div class="value">${m.acwr.toFixed(2)}</div></div>
+              <div class="kpi"><div class="label">RPE moyen</div><div class="value">${m.rpeAvg.toFixed(1)}</div></div>
+              <div class="kpi"><div class="label">Hooper</div><div class="value">${m.hooper ?? '-'}</div></div>
+              <div class="kpi"><div class="label">Dispo</div><div class="value">${fmt(m.dispo)}%</div></div>
+              <div class="kpi"><div class="label">Séances / équipe</div><div class="value">${presRow ? presRow.sessionsPlayed + '/' + presRow.teamTotal : '-'}</div></div>
+              <div class="kpi"><div class="label">Alerte</div><div class="value">${m.alert}</div></div>
+            </div>
+            ${rpeImg ? `<div class="chart-block"><img src="${rpeImg}"></div>` : ''}
+            ${acwrImg ? `<div class="chart-block"><img src="${acwrImg}"></div>` : ''}
+            ${playerInjuries.length ? `
+              <table>
+                <thead><tr><th>Date</th><th>Zone</th><th>Type</th><th>Statut</th></tr></thead>
+                <tbody>${playerInjuries.map(inj => `<tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.status || ''}</td></tr>`).join('')}</tbody>
+              </table>
+            ` : '<p class="mini">Aucune blessure enregistrée sur cette période.</p>'}
+          </div>
+        `;
+            }).join('');
+
             bodyHtml = `
-        <h3>Blessures par zone corporelle (période sélectionnée)</h3>
+        <h3 class="section-start">Charge hebdomadaire</h3>
         <table>
-          <thead><tr><th>Zone</th><th>Nombre</th></tr></thead>
+          <thead><tr><th>Semaine</th><th>Charge totale</th><th>RPE moyen</th><th>Variation</th></tr></thead>
           <tbody>
-            ${Object.entries(byBodyPart).sort((a, b) => b[1] - a[1]).map(([z, c]) => `<tr><td>${z}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}
+            ${weeklyRows.map(r => `<tr><td>${r.label}</td><td>${r.load}</td><td>${r.rpeAvg !== null ? r.rpeAvg.toFixed(1) : '—'}</td><td>${r.variation}</td></tr>`).join('') || '<tr><td colspan="4">Aucune donnée sur cette période.</td></tr>'}
           </tbody>
         </table>
-        <h3>Blessures par poste (période sélectionnée)</h3>
+        <h3>Charge quotidienne</h3>
+        ${dailyChartImg ? `<div class="chart-block"><img src="${dailyChartImg}"></div>` : '<p class="mini">Aucune donnée sur cette période.</p>'}
+        <h3>Charge par match</h3>
+        <table>
+          <thead><tr><th>Date</th><th>Adversaire</th><th>Joueurs</th><th>Charge moy.</th><th>RPE moyen</th><th>Durée moy.</th></tr></thead>
+          <tbody>
+            ${matchRows.map(r => `<tr><td>${r.date}</td><td>${r.opponent}</td><td>${r.nbJoueurs}</td><td>${r.chargeMoy}</td><td>${r.rpeMoy}</td><td>${r.dureeMoy}</td></tr>`).join('') || '<tr><td colspan="6">Aucun match sur cette période.</td></tr>'}
+          </tbody>
+        </table>
+
+        <h3 class="section-start">Effectif par poste</h3>
+        <table>
+          <thead><tr><th>Joueur</th><th>Charge 7j</th><th>ACWR</th><th>RPE</th><th>Dispo</th><th>Alerte</th></tr></thead>
+          <tbody>${posTableRows}</tbody>
+        </table>
+
+        <h3 class="section-start">Blessures — registre complet (période sélectionnée)</h3>
+        <table>
+          <thead><tr><th>Joueur</th><th>Poste</th><th>Zone</th><th>Type</th><th>Depuis</th><th>Retour</th><th>Statut</th></tr></thead>
+          <tbody>${injuryRows || '<tr><td colspan="7">Aucune blessure sur cette période.</td></tr>'}</tbody>
+        </table>
+        <table>
+          <thead><tr><th>Zone corporelle</th><th>Nombre</th></tr></thead>
+          <tbody>${Object.entries(byBodyPart).sort((a, b) => b[1] - a[1]).map(([z, c]) => `<tr><td>${z}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}</tbody>
+        </table>
         <table>
           <thead><tr><th>Poste</th><th>Nombre</th></tr></thead>
-          <tbody>
-            ${Object.entries(byPosition).sort((a, b) => b[1] - a[1]).map(([pos, c]) => `<tr><td>${pos}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}
-          </tbody>
+          <tbody>${Object.entries(byPosition).sort((a, b) => b[1] - a[1]).map(([pos, c]) => `<tr><td>${pos}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}</tbody>
         </table>
-        ${loadChartImg ? `<div class="chart-block"><img src="${loadChartImg}"></div>` : ''}
-        <h3>Temps de jeu (période sélectionnée)</h3>
+
+        <h3 class="section-start">Présence &amp; temps de jeu</h3>
         <table>
-          <thead><tr><th>Joueur</th><th>Poste</th><th>Matchs</th><th>Min. match</th><th>Min. total</th><th>Moy. min/match</th></tr></thead>
+          <thead><tr><th>Joueur</th><th>Poste</th><th>Séances / équipe</th><th>Matchs</th><th>Min. match</th><th>Min. total</th><th>Moy. min/match</th></tr></thead>
           <tbody>
-            ${ptRows.map(r => `<tr><td>${(r.p.lastName || '').toUpperCase()} ${r.p.firstName || ''}</td><td>${r.p.position || ''}</td><td>${r.matchCount}</td><td>${r.matchMinutes}</td><td>${r.totalMinutes}</td><td>${r.avgPerMatch.toFixed(0)}</td></tr>`).join('')}
+            ${presenceRows.map(r => `<tr><td>${(r.p.lastName || '').toUpperCase()} ${r.p.firstName || ''}</td><td>${r.p.position || ''}</td><td>${r.sessionsPlayed}/${r.teamTotal}</td><td>${r.matchCount}</td><td>${r.matchMinutes}</td><td>${r.totalMinutes}</td><td>${r.avgPerMatch.toFixed(0)}</td></tr>`).join('')}
           </tbody>
         </table>
+
+        <h3 class="section-start">Musculation</h3>
+        <table>
+          <thead><tr><th>Joueur</th><th>Poste</th><th>Présent</th><th>Absent</th><th>Séances / équipe</th><th>%</th></tr></thead>
+          <tbody>
+            ${muscuRows.map(r => `<tr><td>${(r.p.lastName || '').toUpperCase()} ${r.p.firstName || ''}</td><td>${r.p.position || ''}</td><td>${r.present}</td><td>${r.absent}</td><td>${r.present}/${r.teamTotal}</td><td>${r.pct}%</td></tr>`).join('')}
+          </tbody>
+        </table>
+
+        <h3 class="section-start">Fiches individuelles (${players.length} joueur${players.length > 1 ? 's' : ''})</h3>
+        ${fichesHtml}
       `;
         }
 
@@ -5648,6 +5807,7 @@ th { background: #f2f2f2; }
         h1 { font-size: 20px; margin-bottom: 4px; }
         h2 { font-size: 17px; margin-top: 0; }
         h3 { font-size: 14px; margin-top: 22px; }
+        h3.section-start { page-break-before: always; }
         p.context { font-size: 12px; color: #6e6b65; margin: 0 0 18px; }
         .kpis { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
         .kpi { border:1px solid #ccc; border-radius:8px; padding:10px 14px; min-width:110px; }
@@ -5658,6 +5818,7 @@ th { background: #f2f2f2; }
         th { background: #f2f2f2; }
         .chart-block { page-break-inside: avoid; margin-bottom: 18px; text-align: center; }
         .chart-block img { width: 100%; max-width: 760px; }
+        .fiche { page-break-before: always; }
       </style>
     </head>
     <body>
