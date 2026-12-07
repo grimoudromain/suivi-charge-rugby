@@ -1424,6 +1424,10 @@
             </section>
             <section class="section" id="bilan">
                 <p class="muted mini" id="bilanScopeNote">Vue d'ensemble de l'équipe. Sélectionnez un joueur dans le filtre "Joueur" ci-dessus pour voir son bilan individuel.</p>
+                <div class="actions" style="margin-bottom:14px">
+                    <button class="btn primary" id="exportSeasonReportPdfBtn">Exporter le bilan en PDF</button>
+                    <span class="muted mini" style="align-self:center">Utilise les filtres équipe/groupe/poste/joueur et la période (y compris une plage personnalisée) sélectionnés en haut de page.</span>
+                </div>
                 <div class="kpis">
                     <div class="card panel kpi">
                         <div class="label">Blessures (saison)</div>
@@ -5173,6 +5177,7 @@
     qs('#cancelWeightEditBtn')?.addEventListener('click', cancelWeightEdit);
     qs('#exportAvailabilityPdfBtn')?.addEventListener('click', exportAvailabilityPDF);
     qs('#exportTeamStatePdfBtn')?.addEventListener('click', exportTeamStatePDF);
+    qs('#exportSeasonReportPdfBtn')?.addEventListener('click', exportSeasonReportPDF);
 
     qs('#rpeDate').value = todayStr;
     qs('#hooperDate').value = todayStr;
@@ -5460,6 +5465,211 @@ th { background: #f2f2f2; }
           ${rows}
         </tbody>
       </table>
+      <script>
+        window.onload = () => { window.print(); };
+      <\/script>
+    </body>
+    </html>
+  `
+        );
+        w.document.close();
+    }
+
+    // Export PDF du bilan de saison (onglet "Bilan saison") : reprend les
+    // mêmes filtres équipe/groupe/poste/joueur que la vue à l'écran, et
+    // applique en plus le filtre Période (y compris une plage personnalisée)
+    // pour borner les blessures, le temps de jeu et la charge d'équipe —
+    // contrairement à la vue à l'écran, qui reste volontairement "saison
+    // complète" quel que soit le filtre Période.
+    function exportSeasonReportPDF() {
+        const players = filteredPlayers();
+        const visibleIds = new Set(players.map(p => p.id));
+        const period = qs('#periodFilter')?.value || 'all';
+        const selectedPlayerId = qs('#searchFilter')?.value || '';
+        const selectedPlayer = state.players.find(p => p.id === selectedPlayerId);
+
+        const teamLabel = qs('#teamFilter')?.value === 'all' || !qs('#teamFilter')?.value ? 'Toutes équipes' : qs('#teamFilter').value;
+        const groupLabel = qs('#groupFilter')?.value === 'all' || !qs('#groupFilter')?.value ? 'Tous groupes' : qs('#groupFilter').value;
+        const positionLabel = qs('#positionFilter')?.value === 'all' || !qs('#positionFilter')?.value ? 'Tous postes' : qs('#positionFilter').value;
+        const periodSelect = qs('#periodFilter');
+        const periodLabel = periodSelect ? periodSelect.options[periodSelect.selectedIndex].text : 'Saison complète';
+
+        const scopedInjuries = state.injuries.filter(inj =>
+            visibleIds.has(inj.playerId) && matchesPeriod({ date: inj.date }, period)
+        );
+
+        const today = new Date(todayStr + 'T12:00:00');
+        const daysLostFor = injury => {
+            if (!injury.date)
+                return 0;
+            const start = new Date(injury.date + 'T12:00:00');
+            const end = injury.actualReturn ? new Date(injury.actualReturn + 'T12:00:00') : today;
+            return Math.max(0, Math.round((end - start) / 86400000));
+        };
+
+        const totalDaysLost = scopedInjuries.reduce((s, inj) => s + daysLostFor(inj), 0);
+        const ongoingCount = scopedInjuries.filter(inj => inj.status !== 'Terminée').length;
+
+        const exposureHours = state.rpeEntries
+        .filter(e => visibleIds.has(e.playerId))
+        .filter(e => matchesPeriod(e, period))
+        .filter(e => e.status === 'Présent' || e.status === 'Partiel')
+        .reduce((s, e) => s + (Number(e.duration) || 0), 0) / 60;
+
+        const incidence = exposureHours > 0 ? (scopedInjuries.length / exposureHours) * 1000 : 0;
+        const dateLabel = new Date(todayStr + 'T12:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+
+        let bodyHtml;
+
+        if (selectedPlayer) {
+            const playerLabel = `${(selectedPlayer.lastName || '').toUpperCase()} ${selectedPlayer.firstName || ''}`;
+            const playerInjuries = [...scopedInjuries].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            const m = playerMetrics(selectedPlayer);
+
+            const ptEntries = state.rpeEntries.filter(e =>
+            e.playerId === selectedPlayer.id &&
+            (e.status === 'Présent' || e.status === 'Partiel') &&
+            matchesPeriod(e, period)
+            );
+            const matchEntries = ptEntries.filter(e => e.type === 'Match');
+            const matchMinutes = matchEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
+            const totalMinutes = ptEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
+            const matchCount = matchEntries.length;
+            const avgPerMatch = matchCount ? matchMinutes / matchCount : 0;
+
+            const rpeTrendImg = buildRpeTrendImage([selectedPlayer], `Évolution RPE moyen — ${playerLabel}`);
+            const acwrTrendImg = buildAcwrTrendImage(selectedPlayer);
+
+            bodyHtml = `
+        <h2>${playerLabel}</h2>
+        <div class="kpis">
+          <div class="kpi"><div class="label">Disponibilité (période)</div><div class="value">${fmt(m.dispo)}%</div></div>
+          <div class="kpi"><div class="label">Min. match (période)</div><div class="value">${matchMinutes}</div></div>
+          <div class="kpi"><div class="label">Matchs</div><div class="value">${matchCount}</div></div>
+          <div class="kpi"><div class="label">Min/match moy.</div><div class="value">${avgPerMatch.toFixed(0)}</div></div>
+          <div class="kpi"><div class="label">Min. total</div><div class="value">${totalMinutes}</div></div>
+        </div>
+        ${rpeTrendImg ? `<div class="chart-block"><img src="${rpeTrendImg}"></div>` : ''}
+        ${acwrTrendImg ? `<div class="chart-block"><img src="${acwrTrendImg}"></div>` : ''}
+        <h3>Blessures (période sélectionnée)</h3>
+        ${playerInjuries.length ? `
+          <table>
+            <thead><tr><th>Date</th><th>Zone</th><th>Type</th><th>Statut</th><th>Jours</th></tr></thead>
+            <tbody>
+              ${playerInjuries.map(inj => `
+                <tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.status || ''}</td><td>${daysLostFor(inj)}</td></tr>
+              `).join('')}
+            </tbody>
+          </table>
+        ` : '<p class="mini">Aucune blessure enregistrée sur cette période.</p>'}
+      `;
+        } else {
+            const byBodyPart = {};
+            const byPosition = {};
+
+            scopedInjuries.forEach(inj => {
+                const zone = inj.bodyPart || 'Non renseigné';
+                byBodyPart[zone] = (byBodyPart[zone] || 0) + 1;
+                const player = state.players.find(p => p.id === inj.playerId);
+                const pos = player ? (normalizePosition(player.position) || 'Non renseigné') : 'Non renseigné';
+                byPosition[pos] = (byPosition[pos] || 0) + 1;
+            });
+
+            const loadEntries = state.rpeEntries.filter(e => visibleIds.has(e.playerId) && matchesPeriod(e, period));
+            const byWeek = {};
+            loadEntries.forEach(e => {
+                const week = getWeekLabel(e.date);
+                byWeek[week] = (byWeek[week] || 0) + Number(e.load || 0);
+            });
+            const weekKeys = Object.keys(byWeek).sort((a, b) => a.localeCompare(b));
+            const loadChartImg = weekKeys.length ? chartConfigToImage({
+                type: 'line',
+                data: {
+                    labels: weekKeys.map(w => state.weekLabels[w] || w),
+                    datasets: [{
+                        label: 'Charge totale équipe / semaine',
+                        data: weekKeys.map(w => byWeek[w]),
+                        borderColor: '#0a3a86',
+                        backgroundColor: 'rgba(10,58,134,.12)',
+                        fill: true,
+                        tension: .2
+                    }]
+                },
+                options: { plugins: { legend: { display: false } } }
+            }, 760, 280) : null;
+
+            const ptRows = players.map(p => {
+                const entries = state.rpeEntries.filter(e =>
+                e.playerId === p.id &&
+                (e.status === 'Présent' || e.status === 'Partiel') &&
+                matchesPeriod(e, period)
+                );
+                const matchEntries = entries.filter(e => e.type === 'Match');
+                const matchMinutes = matchEntries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
+                const totalMinutes = entries.reduce((s, e) => s + (Number(e.duration) || 0), 0);
+                const matchCount = matchEntries.length;
+                return { p, matchCount, matchMinutes, totalMinutes, avgPerMatch: matchCount ? matchMinutes / matchCount : 0 };
+            }).sort((a, b) => b.matchMinutes - a.matchMinutes);
+
+            bodyHtml = `
+        <h3>Blessures par zone corporelle (période sélectionnée)</h3>
+        <table>
+          <thead><tr><th>Zone</th><th>Nombre</th></tr></thead>
+          <tbody>
+            ${Object.entries(byBodyPart).sort((a, b) => b[1] - a[1]).map(([z, c]) => `<tr><td>${z}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}
+          </tbody>
+        </table>
+        <h3>Blessures par poste (période sélectionnée)</h3>
+        <table>
+          <thead><tr><th>Poste</th><th>Nombre</th></tr></thead>
+          <tbody>
+            ${Object.entries(byPosition).sort((a, b) => b[1] - a[1]).map(([pos, c]) => `<tr><td>${pos}</td><td>${c}</td></tr>`).join('') || '<tr><td colspan="2">Aucune blessure.</td></tr>'}
+          </tbody>
+        </table>
+        ${loadChartImg ? `<div class="chart-block"><img src="${loadChartImg}"></div>` : ''}
+        <h3>Temps de jeu (période sélectionnée)</h3>
+        <table>
+          <thead><tr><th>Joueur</th><th>Poste</th><th>Matchs</th><th>Min. match</th><th>Min. total</th><th>Moy. min/match</th></tr></thead>
+          <tbody>
+            ${ptRows.map(r => `<tr><td>${(r.p.lastName || '').toUpperCase()} ${r.p.firstName || ''}</td><td>${r.p.position || ''}</td><td>${r.matchCount}</td><td>${r.matchMinutes}</td><td>${r.totalMinutes}</td><td>${r.avgPerMatch.toFixed(0)}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      `;
+        }
+
+        const w = window.open('', '_blank');
+        w.document.write(`
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>Bilan de saison</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 24px; color:#22201b; }
+        h1 { font-size: 20px; margin-bottom: 4px; }
+        h2 { font-size: 17px; margin-top: 0; }
+        h3 { font-size: 14px; margin-top: 22px; }
+        p.context { font-size: 12px; color: #6e6b65; margin: 0 0 18px; }
+        .kpis { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+        .kpi { border:1px solid #ccc; border-radius:8px; padding:10px 14px; min-width:110px; }
+        .kpi .label { font-size:11px; color:#6e6b65; text-transform:uppercase; }
+        .kpi .value { font-size:18px; font-weight:700; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+        th, td { border: 1px solid #ccc; padding: 6px 8px; font-size: 11px; text-align: left; }
+        th { background: #f2f2f2; }
+        .chart-block { page-break-inside: avoid; margin-bottom: 18px; text-align: center; }
+        .chart-block img { width: 100%; max-width: 760px; }
+      </style>
+    </head>
+    <body>
+      <h1>Bilan de saison — ${dateLabel}</h1>
+      <p class="context">Filtres actifs : ${teamLabel} · ${groupLabel} · ${positionLabel} · Période : ${periodLabel}</p>
+      <div class="kpis">
+        <div class="kpi"><div class="label">Blessures</div><div class="value">${scopedInjuries.length}</div></div>
+        <div class="kpi"><div class="label">Jours perdus</div><div class="value">${totalDaysLost}</div></div>
+        <div class="kpi"><div class="label">En cours</div><div class="value">${ongoingCount}</div></div>
+        <div class="kpi"><div class="label">Incidence /1000h</div><div class="value">${incidence.toFixed(1)}</div></div>
+      </div>
+      ${bodyHtml}
       <script>
         window.onload = () => { window.print(); };
       <\/script>
