@@ -5561,7 +5561,7 @@ th { background: #f2f2f2; }
             <thead><tr><th>Date</th><th>Zone</th><th>Type</th><th>Statut</th><th>Jours</th></tr></thead>
             <tbody>
               ${playerInjuries.map(inj => `
-                <tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.status || ''}</td><td>${daysLostFor(inj)}</td></tr>
+                <tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td><span class="pill ${inj.status !== 'Terminée' ? 'red' : 'green'}">${inj.status || ''}</span></td><td>${daysLostFor(inj)}</td></tr>
               `).join('')}
             </tbody>
           </table>
@@ -5649,16 +5649,18 @@ th { background: #f2f2f2; }
                 );
                 const rows = posPlayers.map(p => {
                     const m = playerMetrics(p);
-                    return `<tr><td>${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</td><td>${fmt(m.load7)}</td><td>${m.acwr.toFixed(2)}</td><td>${m.rpeAvg.toFixed(1)}</td><td>${fmt(m.dispo)}%</td><td>${m.alert}</td></tr>`;
+                    const pill = m.alert === 'Élevée' ? 'red' : m.alert === 'Modérée' ? 'orange' : 'green';
+                    return `<tr><td>${(p.lastName || '').toUpperCase()} ${p.firstName || ''}</td><td>${fmt(m.load7)}</td><td>${m.acwr.toFixed(2)}</td><td>${m.rpeAvg.toFixed(1)}</td><td>${fmt(m.dispo)}%</td><td><span class="pill ${pill}">${m.alert}</span></td></tr>`;
                 }).join('');
-                return `<tr><td colspan="6" style="background:#f2f2f2;font-weight:700">${pos} (${posPlayers.length})</td></tr>${rows}`;
+                return `<tr class="pos-group-row"><td colspan="6">${pos} (${posPlayers.length})</td></tr>${rows}`;
             }).join('');
 
             // ---- 5. Blessures complètes (pas seulement en cours) ----
             const injuryRows = [...scopedInjuries].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(inj => {
                 const player = state.players.find(p => p.id === inj.playerId);
                 const name = player ? `${(player.lastName || '').toUpperCase()} ${player.firstName || ''}` : (inj.playerId || '');
-                return `<tr><td>${name}</td><td>${player?.position || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.date || ''}</td><td>${inj.actualReturn || inj.expectedReturn || '—'}</td><td>${inj.status || ''}</td></tr>`;
+                const statusPill = inj.status !== 'Terminée' ? 'red' : 'green';
+                return `<tr><td>${name}</td><td>${player?.position || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.date || ''}</td><td>${inj.actualReturn || inj.expectedReturn || '—'}</td><td><span class="pill ${statusPill}">${inj.status || ''}</span></td></tr>`;
             }).join('');
 
             const byBodyPart = {};
@@ -5714,6 +5716,7 @@ th { background: #f2f2f2; }
                 const presRow = presenceRows.find(r => r.p.id === p.id);
                 const rpeImg = buildRpeTrendImage([p], `RPE moyen — ${playerLabel}`);
                 const acwrImg = buildAcwrTrendImage(p);
+                const alertPill = m.alert === 'Élevée' ? 'red' : m.alert === 'Modérée' ? 'orange' : 'green';
                 return `
           <div class="fiche">
             <h3>${playerLabel} — ${p.position || ''} (${p.team || ''})</h3>
@@ -5723,14 +5726,14 @@ th { background: #f2f2f2; }
               <div class="kpi"><div class="label">Hooper</div><div class="value">${m.hooper ?? '-'}</div></div>
               <div class="kpi"><div class="label">Dispo</div><div class="value">${fmt(m.dispo)}%</div></div>
               <div class="kpi"><div class="label">Séances / équipe</div><div class="value">${presRow ? presRow.sessionsPlayed + '/' + presRow.teamTotal : '-'}</div></div>
-              <div class="kpi"><div class="label">Alerte</div><div class="value">${m.alert}</div></div>
+              <div class="kpi"><div class="label">Alerte</div><div class="value"><span class="pill ${alertPill}">${m.alert}</span></div></div>
             </div>
             ${rpeImg ? `<div class="chart-block"><img src="${rpeImg}"></div>` : ''}
             ${acwrImg ? `<div class="chart-block"><img src="${acwrImg}"></div>` : ''}
             ${playerInjuries.length ? `
               <table>
                 <thead><tr><th>Date</th><th>Zone</th><th>Type</th><th>Statut</th></tr></thead>
-                <tbody>${playerInjuries.map(inj => `<tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td>${inj.status || ''}</td></tr>`).join('')}</tbody>
+                <tbody>${playerInjuries.map(inj => `<tr><td>${inj.date || ''}</td><td>${inj.bodyPart || ''}</td><td>${inj.type || ''}</td><td><span class="pill ${inj.status !== 'Terminée' ? 'red' : 'green'}">${inj.status || ''}</span></td></tr>`).join('')}</tbody>
               </table>
             ` : '<p class="mini">Aucune blessure enregistrée sur cette période.</p>'}
           </div>
@@ -5796,29 +5799,51 @@ th { background: #f2f2f2; }
       `;
         }
 
+        const ongoingPillClass = ongoingCount > 0 ? 'bad' : 'good';
+
         const w = window.open('', '_blank');
         w.document.write(`
     <html>
     <head>
       <meta charset="utf-8">
       <title>Bilan de saison</title>
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Archivo:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
       <style>
-        body { font-family: Arial, sans-serif; padding: 24px; color:#22201b; }
-        h1 { font-size: 20px; margin-bottom: 4px; }
-        h2 { font-size: 17px; margin-top: 0; }
-        h3 { font-size: 14px; margin-top: 22px; }
+        :root {
+          --bg:#f3f1e9; --surface:#ffffff; --surface2:#eae6d8; --border:#d7d0bd;
+          --text:#15202e; --muted:#5b6578; --navy:#0a3a86; --navy-soft:#dde6f4;
+          --success:#2f6e3f; --success-soft:rgba(47,110,63,.13);
+          --warn:#b5720a; --warn-soft:rgba(181,114,10,.16);
+          --danger:#8f2b3a; --danger-soft:rgba(143,43,58,.14);
+        }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-sizing: border-box; }
+        body { font-family: 'Inter', Arial, sans-serif; color: var(--text); background: var(--bg); padding: 28px; }
+        h1 { font-family: 'Archivo', sans-serif; font-weight: 800; font-size: 22px; color: var(--navy); margin: 0 0 4px; }
+        h2 { font-family: 'Archivo', sans-serif; font-weight: 700; font-size: 18px; color: var(--navy); margin: 0 0 4px; }
+        h3 { font-family: 'Archivo', sans-serif; font-weight: 700; font-size: 14px; color: var(--navy); margin-top: 26px; padding-bottom: 6px; border-bottom: 2px solid var(--navy-soft); }
         h3.section-start { page-break-before: always; }
-        p.context { font-size: 12px; color: #6e6b65; margin: 0 0 18px; }
-        .kpis { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
-        .kpi { border:1px solid #ccc; border-radius:8px; padding:10px 14px; min-width:110px; }
-        .kpi .label { font-size:11px; color:#6e6b65; text-transform:uppercase; }
-        .kpi .value { font-size:18px; font-weight:700; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-        th, td { border: 1px solid #ccc; padding: 6px 8px; font-size: 11px; text-align: left; }
-        th { background: #f2f2f2; }
-        .chart-block { page-break-inside: avoid; margin-bottom: 18px; text-align: center; }
+        p.context { font-size: 12px; color: var(--muted); margin: 0 0 20px; }
+        .kpis { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
+        .kpi { background: var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 15px; min-width:112px; }
+        .kpi .label { font-size:10px; color: var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:600; margin-bottom:5px; }
+        .kpi .value { font-family: 'JetBrains Mono', monospace; font-size:19px; font-weight:700; color: var(--text); }
+        .kpi .value.good { color: var(--success); }
+        .kpi .value.bad { color: var(--danger); }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 14px; background: var(--surface); }
+        th { background: var(--navy); color: #fff; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; font-weight: 700; padding: 8px; text-align: left; }
+        td { padding: 7px 8px; font-size: 11px; border-bottom: 1px solid var(--border); }
+        tr:last-child td { border-bottom: none; }
+        tr.pos-group-row td { background: var(--navy-soft); color: var(--navy); font-weight: 700; font-family: 'Archivo', sans-serif; font-size: 11px; }
+        .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:10px; font-weight:700; }
+        .pill.green { background: var(--success-soft); color: var(--success); }
+        .pill.orange { background: var(--warn-soft); color: var(--warn); }
+        .pill.red { background: var(--danger-soft); color: var(--danger); }
+        .chart-block { page-break-inside: avoid; margin: 14px 0 20px; text-align: center; background: var(--surface); border:1px solid var(--border); border-radius:12px; padding: 14px; }
         .chart-block img { width: 100%; max-width: 760px; }
         .fiche { page-break-before: always; }
+        p.mini { font-size: 12px; color: var(--muted); }
       </style>
     </head>
     <body>
@@ -5827,7 +5852,7 @@ th { background: #f2f2f2; }
       <div class="kpis">
         <div class="kpi"><div class="label">Blessures</div><div class="value">${scopedInjuries.length}</div></div>
         <div class="kpi"><div class="label">Jours perdus</div><div class="value">${totalDaysLost}</div></div>
-        <div class="kpi"><div class="label">En cours</div><div class="value">${ongoingCount}</div></div>
+        <div class="kpi"><div class="label">En cours</div><div class="value ${ongoingPillClass}">${ongoingCount}</div></div>
         <div class="kpi"><div class="label">Incidence /1000h</div><div class="value">${incidence.toFixed(1)}</div></div>
       </div>
       ${bodyHtml}
