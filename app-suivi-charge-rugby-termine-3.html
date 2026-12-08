@@ -5335,7 +5335,9 @@ th { background: #f2f2f2; }
     }
 
     function buildAcwrTrendImage(player) {
-        const daily = computePlayerDailyMetrics(player).slice(-90);
+        // Depuis le début de saison (pas de fenêtre tronquée), comme tous les
+        // autres graphiques du document.
+        const daily = computePlayerDailyMetrics(player);
         if (!daily.length)
             return null;
         return chartConfigToImage({
@@ -5352,9 +5354,35 @@ th { background: #f2f2f2; }
                 },
                 scales: {
                     y: { type: 'linear', position: 'left', beginAtZero: true, title: { display: true, text: 'Charge aiguë (7j)' } },
-                    y1: { type: 'linear', position: 'right', beginAtZero: true, title: { display: true, text: 'ACWR (< 1.3 normal, 1.3-1.6 vigilance, > 1.6 élevé)' }, grid: { drawOnChartArea: false } }
+                    y1: { type: 'linear', position: 'right', beginAtZero: true, title: { display: true, text: 'ACWR (zones : < 0.8 sous-entraînement, > 1.3 sur-entraînement)' }, grid: { drawOnChartArea: false } }
                 }
-            }
+            },
+            plugins: [{
+                id: 'acwrZonesPdf',
+                beforeDraw(chart) {
+                    const { ctx, chartArea, scales } = chart;
+                    if (!chartArea)
+                        return;
+                    const axis = scales.y1;
+                    const top = chartArea.top;
+                    const bottom = chartArea.bottom;
+                    const left = chartArea.left;
+                    const width = chartArea.right - left;
+                    const yUnder = axis.getPixelForValue(0.8);
+                    const yOver = axis.getPixelForValue(1.3);
+
+                    ctx.save();
+                    // Sous-entraînement : ACWR < 0.8
+                    ctx.fillStyle = '#b5720a';
+                    ctx.globalAlpha = .12;
+                    ctx.fillRect(left, yUnder, width, bottom - yUnder);
+                    // Sur-entraînement : ACWR > 1.3
+                    ctx.fillStyle = '#8f2b3a';
+                    ctx.globalAlpha = .12;
+                    ctx.fillRect(left, top, width, yOver - top);
+                    ctx.restore();
+                }
+            }]
         }, 760, 280);
     }
 
@@ -5715,14 +5743,65 @@ th { background: #f2f2f2; }
             }).sort((a, b) => b.pct - a.pct);
 
             // ---- 8. Une fiche par joueur du périmètre filtré ----
+            // Moyennes d'équipe par type de séance (Mardi/Mercredi/Vendredi/Match),
+            // utilisées pour les flèches de comparaison sur chaque fiche individuelle.
+            const SESSION_TYPES = ['Mardi', 'Mercredi', 'Vendredi', 'Match'];
+            const teamTypeAvg = {};
+            SESSION_TYPES.forEach(type => {
+                const vals = chargeEntries
+                .filter(e => e.type === type && (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0)
+                .map(e => Number(e.rpe));
+                teamTypeAvg[type] = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+            });
+            const rpeArrow = (val, type) => {
+                const avg = teamTypeAvg[type];
+                if (val === undefined || val === null || avg === null)
+                    return '';
+                if (val > avg + 0.05)
+                    return ' <span class="arrow">▲</span>';
+                if (val < avg - 0.05)
+                    return ' <span class="arrow">▼</span>';
+                return ' <span class="arrow">=</span>';
+            };
+
             const fichesHtml = players.map(p => {
                 const m = playerMetrics(p);
                 const playerLabel = `${(p.lastName || '').toUpperCase()} ${p.firstName || ''}`;
                 const playerInjuries = scopedInjuries.filter(inj => inj.playerId === p.id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
                 const presRow = presenceRows.find(r => r.p.id === p.id);
+                const muscuRow = muscuRows.find(r => r.p.id === p.id);
                 const rpeImg = buildRpeTrendImage([p], `RPE moyen — ${playerLabel}`);
                 const acwrImg = buildAcwrTrendImage(p);
                 const alertPill = m.alert === 'Élevée' ? 'red' : m.alert === 'Modérée' ? 'orange' : 'green';
+
+                // RPE par type de séance, semaine par semaine, pour ce joueur.
+                const playerEntries = chargeEntries.filter(e => e.playerId === p.id);
+                const weekGrid = {};
+                playerEntries.forEach(e => {
+                    if (!(e.status === 'Présent' || e.status === 'Partiel') || !(Number(e.rpe) > 0))
+                        return;
+                    const wk = getWeekLabel(e.date);
+                    (weekGrid[wk] = weekGrid[wk] || {})[e.type] = Number(e.rpe);
+                });
+                const weeklyRpeRows = weekKeysFull
+                .filter(wk => weekGrid[wk])
+                .map(wk => {
+                    const g = weekGrid[wk];
+                    const cells = SESSION_TYPES.map(type => {
+                        const v = g[type];
+                        return `<td>${v !== undefined ? v + rpeArrow(v, type) : '—'}</td>`;
+                    }).join('');
+                    return `<tr><td>${state.weekLabels[wk] || wk}</td>${cells}</tr>`;
+                }).join('');
+
+                const typeAverages = {};
+                SESSION_TYPES.forEach(type => {
+                    const vals = playerEntries
+                    .filter(e => e.type === type && (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0)
+                    .map(e => Number(e.rpe));
+                    typeAverages[type] = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
+                });
+
                 return `
           <div class="fiche">
             <h3>${playerLabel} — ${p.position || ''} (${p.team || ''})</h3>
@@ -5732,10 +5811,25 @@ th { background: #f2f2f2; }
               <div class="kpi"><div class="label">Hooper</div><div class="value">${m.hooper ?? '-'}</div></div>
               <div class="kpi"><div class="label">Dispo</div><div class="value">${fmt(m.dispo)}%</div></div>
               <div class="kpi"><div class="label">Séances / équipe</div><div class="value">${presRow ? presRow.sessionsPlayed + '/' + presRow.teamTotal : '-'}</div></div>
+              <div class="kpi"><div class="label">Séances muscu</div><div class="value">${muscuRow ? muscuRow.present + '/' + muscuRow.teamTotal : '-'}</div></div>
               <div class="kpi"><div class="label">Alerte</div><div class="value"><span class="pill ${alertPill}">${m.alert}</span></div></div>
             </div>
             ${rpeImg ? `<div class="chart-block"><img src="${rpeImg}"></div>` : ''}
             ${acwrImg ? `<div class="chart-block"><img src="${acwrImg}"></div>` : ''}
+
+            <h4>RPE par type de séance, semaine par semaine</h4>
+            <table>
+              <thead><tr><th>Semaine</th><th>Mardi</th><th>Mercredi</th><th>Vendredi</th><th>Match</th></tr></thead>
+              <tbody>${weeklyRpeRows || '<tr><td colspan="5">Aucune donnée sur cette période.</td></tr>'}</tbody>
+            </table>
+            <p class="mini" style="margin:6px 0 14px">
+              Moy. Mardi : <b>${typeAverages.Mardi !== null ? typeAverages.Mardi.toFixed(1) : '-'}</b>${rpeArrow(typeAverages.Mardi, 'Mardi')}
+              &nbsp;·&nbsp; Moy. Mercredi : <b>${typeAverages.Mercredi !== null ? typeAverages.Mercredi.toFixed(1) : '-'}</b>${rpeArrow(typeAverages.Mercredi, 'Mercredi')}
+              &nbsp;·&nbsp; Moy. Vendredi : <b>${typeAverages.Vendredi !== null ? typeAverages.Vendredi.toFixed(1) : '-'}</b>${rpeArrow(typeAverages.Vendredi, 'Vendredi')}
+              &nbsp;·&nbsp; Moy. Match : <b>${typeAverages.Match !== null ? typeAverages.Match.toFixed(1) : '-'}</b>${rpeArrow(typeAverages.Match, 'Match')}
+              <br>Flèches : par rapport à la moyenne de l'équipe sur ce même type de séance.
+            </p>
+
             ${playerInjuries.length ? `
               <table>
                 <thead><tr><th>Date</th><th>Zone</th><th>Type</th><th>Statut</th></tr></thead>
@@ -5880,6 +5974,8 @@ th { background: #f2f2f2; }
         .chart-block img { width: 100%; max-width: 760px; }
         .fiche { page-break-before: always; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 20px; }
         p.mini { font-size: 12px; color: var(--muted); }
+        h4 { font-family: 'Archivo', sans-serif; font-weight: 700; font-size: 12px; color: var(--navy); margin: 16px 0 8px; }
+        .arrow { color: var(--muted); font-size: 10px; }
 
         .cover { page-break-after: always; background: var(--navy); color: #fff; min-height: 980px; padding: 48px 46px; display: flex; flex-direction: column; justify-content: space-between; border-radius: 14px; }
         .cover-top { display: flex; align-items: center; gap: 16px; }
