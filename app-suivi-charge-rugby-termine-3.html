@@ -1108,6 +1108,9 @@
                     </div>
                     <div class="card panel">
                         <h3>Historique RPE</h3>
+                        <div class="actions" style="margin-bottom:12px">
+                            <button class="btn primary" id="exportRpeHistoryPdfBtn">Exporter en PDF</button>
+                        </div>
                         <div class="table-wrap">
                             <table class="table">
                                 <thead>
@@ -1223,6 +1226,9 @@
                     </div>
                     <div class="card panel">
                         <h3>Historique Hooper</h3>
+                        <div class="actions" style="margin-bottom:12px">
+                            <button class="btn primary" id="exportHooperHistoryPdfBtn">Exporter en PDF</button>
+                        </div>
                         <div class="table-wrap">
                             <table class="table">
                                 <thead>
@@ -5179,6 +5185,8 @@
     qs('#exportAvailabilityPdfBtn')?.addEventListener('click', exportAvailabilityPDF);
     qs('#exportTeamStatePdfBtn')?.addEventListener('click', exportTeamStatePDF);
     qs('#exportSeasonReportPdfBtn')?.addEventListener('click', exportSeasonReportPDF);
+    qs('#exportRpeHistoryPdfBtn')?.addEventListener('click', exportRpeHistoryPDF);
+    qs('#exportHooperHistoryPdfBtn')?.addEventListener('click', exportHooperHistoryPDF);
 
     qs('#rpeDate').value = todayStr;
     qs('#hooperDate').value = todayStr;
@@ -6025,6 +6033,181 @@ th { background: #f2f2f2; }
         <div class="kpi"><div class="label">Incidence /1000h</div><div class="value">${incidence.toFixed(1)}</div></div>
       </div>
       ${bodyHtml}
+      <script>
+        window.onload = () => { window.print(); };
+      <\/script>
+    </body>
+    </html>
+  `
+        );
+        w.document.close();
+    }
+
+    // Styles partagés par les exports PDF "simples" (RPE, Hooper) — même
+    // palette/typographie que le bilan de saison, sans page de couverture.
+    function pdfBaseHead(title) {
+        return `
+      <meta charset="utf-8">
+      <title>${title}</title>
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Archivo:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+      <style>
+        :root {
+          --bg:#f3f1e9; --surface:#ffffff; --surface2:#eae6d8; --border:#d7d0bd;
+          --text:#15202e; --muted:#5b6578; --navy:#0a3a86; --navy-soft:#dde6f4;
+          --success:#2f6e3f; --success-soft:rgba(47,110,63,.13);
+          --warn:#b5720a; --warn-soft:rgba(181,114,10,.16);
+          --danger:#8f2b3a; --danger-soft:rgba(143,43,58,.14);
+        }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-sizing: border-box; }
+        body { font-family: 'Inter', Arial, sans-serif; color: var(--text); background: var(--bg); padding: 28px; }
+        h1 { font-family: 'Archivo', sans-serif; font-weight: 800; font-size: 22px; color: var(--navy); margin: 0 0 4px; display: flex; align-items: center; gap: 12px; }
+        h1 img { width: 40px; height: 40px; border-radius: 50%; background: #fff; border: 1px solid var(--border); object-fit: contain; }
+        p.context { font-size: 12px; color: var(--muted); margin: 0 0 20px; }
+        p.mini { font-size: 12px; color: var(--muted); }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+        .kpis { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:22px; }
+        .kpi { background: var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 15px; min-width:112px; }
+        .kpi .label { font-size:10px; color: var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:600; margin-bottom:5px; }
+        .kpi .value { font-family: 'JetBrains Mono', monospace; font-size:19px; font-weight:700; color: var(--text); }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 0; background: var(--surface); }
+        th { background: var(--navy); color: #fff; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; font-weight: 700; padding: 8px; text-align: left; }
+        th:first-child { border-top-left-radius: 6px; }
+        th:last-child { border-top-right-radius: 6px; }
+        td { padding: 7px 8px; font-size: 11px; border-bottom: 1px solid var(--border); }
+        tr:last-child td { border-bottom: none; }
+        .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:10px; font-weight:700; }
+        .pill.green { background: var(--success-soft); color: var(--success); }
+        .pill.orange { background: var(--warn-soft); color: var(--warn); }
+        .pill.red { background: var(--danger-soft); color: var(--danger); }
+        .pill.muted { background: var(--surface2); color: var(--muted); }
+        .chart-block { page-break-inside: avoid; margin: 14px 0 20px; text-align: center; background: var(--surface); border:1px solid var(--border); border-radius:12px; padding: 14px; }
+        .chart-block img { width: 100%; max-width: 760px; }
+      </style>
+    `;
+    }
+
+    function rpeStatusPillClass(status) {
+        if (status === 'Présent')
+            return 'green';
+        if (status === 'Partiel')
+            return 'orange';
+        if (status === 'Absent' || status === 'Blessé')
+            return 'red';
+        return 'muted';
+    }
+
+    // Export PDF de l'historique RPE (onglet RPE) : respecte les filtres
+    // équipe/groupe/poste/joueur, période et statut actuellement sélectionnés.
+    function exportRpeHistoryPDF() {
+        const visibleIds = filteredPlayerIds();
+        const period = qs('#periodFilter')?.value || '28';
+        const status = qs('#statusFilter')?.value || 'all';
+
+        const periodSelect = qs('#periodFilter');
+        const periodLabel = periodSelect ? periodSelect.options[periodSelect.selectedIndex].text : 'Saison complète';
+        const statusSelect = qs('#statusFilter');
+        const statusLabel = statusSelect ? statusSelect.options[statusSelect.selectedIndex].text : 'Tous';
+        const teamLabel = qs('#teamFilter')?.value === 'all' || !qs('#teamFilter')?.value ? 'Toutes équipes' : qs('#teamFilter').value;
+        const groupLabel = qs('#groupFilter')?.value === 'all' || !qs('#groupFilter')?.value ? 'Tous groupes' : qs('#groupFilter').value;
+        const positionLabel = qs('#positionFilter')?.value === 'all' || !qs('#positionFilter')?.value ? 'Tous postes' : qs('#positionFilter').value;
+
+        const entries = [...state.rpeEntries]
+        .filter(e => visibleIds.has(e.playerId))
+        .filter(e => matchesPeriod(e, period))
+        .filter(e => matchesStatus(e, status))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+        const validEntries = entries.filter(e => (e.status === 'Présent' || e.status === 'Partiel') && Number(e.rpe) > 0);
+        const avgRpe = validEntries.length ? validEntries.reduce((s, e) => s + Number(e.rpe), 0) / validEntries.length : null;
+        const totalCharge = entries.reduce((s, e) => s + (Number(e.load) || 0), 0);
+
+        const rpeTrendImg = buildRpeTrendImage(state.players.filter(p => visibleIds.has(p.id)), 'Évolution du RPE moyen par semaine');
+
+        const rows = entries.map(e => {
+            const player = state.players.find(p => p.id === e.playerId);
+            const name = player ? `${(player.lastName || '').toUpperCase()} ${player.firstName || ''}` : (e.playerName || '');
+            return `<tr><td>${e.date || ''}</td><td>${name}</td><td>${e.type || ''}</td><td><span class="pill ${rpeStatusPillClass(e.status)}">${e.status || ''}</span></td><td>${e.rpe ?? ''}</td><td>${e.duration ?? ''}</td><td>${e.load ?? ''}</td><td>${e.comment || ''}</td></tr>`;
+        }).join('');
+
+        const dateLabel = new Date(todayStr + 'T12:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+
+        const w = window.open('', '_blank');
+        w.document.write(`
+    <html>
+    <head>${pdfBaseHead('Historique RPE')}</head>
+    <body>
+      <h1><img src="${CLUB_LOGO_DATA_URI}" alt="Logo du club">Historique RPE — ${dateLabel}</h1>
+      <p class="context">Filtres actifs : ${teamLabel} · ${groupLabel} · ${positionLabel} · Statut : ${statusLabel} · Période : ${periodLabel}</p>
+      <div class="kpis">
+        <div class="kpi"><div class="label">Entrées</div><div class="value">${entries.length}</div></div>
+        <div class="kpi"><div class="label">RPE moyen</div><div class="value">${avgRpe !== null ? avgRpe.toFixed(1) : '-'}</div></div>
+        <div class="kpi"><div class="label">Charge totale</div><div class="value">${totalCharge}</div></div>
+      </div>
+      ${rpeTrendImg ? `<div class="chart-block"><img src="${rpeTrendImg}"></div>` : ''}
+      <div class="card">
+        <table>
+          <thead><tr><th>Date</th><th>Joueur</th><th>Type</th><th>Statut</th><th>RPE</th><th>Durée</th><th>Charge</th><th>Commentaire</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8">Aucune entrée pour ces filtres.</td></tr>'}</tbody>
+        </table>
+      </div>
+      <script>
+        window.onload = () => { window.print(); };
+      <\/script>
+    </body>
+    </html>
+  `
+        );
+        w.document.close();
+    }
+
+    // Export PDF de l'historique Hooper (onglet Hooper) : respecte les filtres
+    // équipe/groupe/poste/joueur et période (pas de filtre Statut, le Hooper
+    // n'a pas de statut Présent/Absent comme le RPE).
+    function exportHooperHistoryPDF() {
+        const visibleIds = filteredPlayerIds();
+        const period = qs('#periodFilter')?.value || '28';
+
+        const periodSelect = qs('#periodFilter');
+        const periodLabel = periodSelect ? periodSelect.options[periodSelect.selectedIndex].text : 'Saison complète';
+        const teamLabel = qs('#teamFilter')?.value === 'all' || !qs('#teamFilter')?.value ? 'Toutes équipes' : qs('#teamFilter').value;
+        const groupLabel = qs('#groupFilter')?.value === 'all' || !qs('#groupFilter')?.value ? 'Tous groupes' : qs('#groupFilter').value;
+        const positionLabel = qs('#positionFilter')?.value === 'all' || !qs('#positionFilter')?.value ? 'Tous postes' : qs('#positionFilter').value;
+
+        const entries = [...state.hooperEntries]
+        .filter(e => visibleIds.has(e.playerId))
+        .filter(e => matchesPeriod(e, period))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+        const avgHooper = entries.length ? entries.reduce((s, e) => s + (Number(e.total) || 0), 0) / entries.length : null;
+
+        const rows = entries.map(e => {
+            const player = state.players.find(p => p.id === e.playerId);
+            const name = player ? `${(player.lastName || '').toUpperCase()} ${player.firstName || ''}` : (e.playerName || '');
+            const source = e.source === 'player' ? 'Joueur' : 'Staff';
+            return `<tr><td>${e.date || ''}</td><td>${name}</td><td>${e.sleep ?? '-'}</td><td>${e.mood ?? '-'}</td><td>${e.energy ?? '-'}</td><td>${e.soreness ?? '-'}</td><td>${e.wellbeing ?? '-'}</td><td>${e.total ?? '-'}</td><td>${e.comment || ''}</td><td>${source}</td></tr>`;
+        }).join('');
+
+        const dateLabel = new Date(todayStr + 'T12:00:00').toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+
+        const w = window.open('', '_blank');
+        w.document.write(`
+    <html>
+    <head>${pdfBaseHead('Historique Hooper')}</head>
+    <body>
+      <h1><img src="${CLUB_LOGO_DATA_URI}" alt="Logo du club">Historique Hooper — ${dateLabel}</h1>
+      <p class="context">Filtres actifs : ${teamLabel} · ${groupLabel} · ${positionLabel} · Période : ${periodLabel}</p>
+      <div class="kpis">
+        <div class="kpi"><div class="label">Entrées</div><div class="value">${entries.length}</div></div>
+        <div class="kpi"><div class="label">Hooper moyen</div><div class="value">${avgHooper !== null ? avgHooper.toFixed(1) : '-'}</div></div>
+      </div>
+      <div class="card">
+        <table>
+          <thead><tr><th>Date</th><th>Joueur</th><th>Sommeil</th><th>Humeur</th><th>Énergie</th><th>Courbatures</th><th>Bien-être</th><th>Total</th><th>Commentaire</th><th>Source</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="10">Aucune entrée pour ces filtres.</td></tr>'}</tbody>
+        </table>
+      </div>
       <script>
         window.onload = () => { window.print(); };
       <\/script>
